@@ -1006,6 +1006,8 @@ const BEOBACHTUNG_RUHE_MS = 15000;
 const BEOBACHTUNG_MAX_MS = 180000;
 const APP_REAKTION_MS = 20000;
 const ANLAUF_SPERRE_MS = 60000;
+// Harte Obergrenze fuer eine Skript-Sitzung (gegen haengende Sitzungen); ein Raffstore-Lauf dauert ~200 s
+const SKRIPT_MAX_MS = 600000;
 let anlaufZeit = 0;
 
 // DP-ID -> { key, art }. Befehle der App: up/down/stop/pos/slow/slat; Beobachtung: pos/moving/slat.
@@ -1089,7 +1091,8 @@ function sitzungFreigeben(lauf) {
         const s = sitzungen.get(key);
         if (s && s.art === 'skript' && --s.zaehler <= 0) {
             s.ende = true;
-            s.letzteAenderung = Date.now();
+            s.endeZeit = Date.now();
+            s.letzteAenderung = s.endeZeit;
         }
     }
     lauf.belegt = [];
@@ -1118,8 +1121,12 @@ function beobachtungsTakt() {
 }
 
 function sitzungFertig(s, jetzt) {
-    if (jetzt - s.startZeit >= BEOBACHTUNG_MAX_MS) return true;
-    if (s.art === 'skript' && !s.ende) return false;
+    if (s.art === 'skript') {
+        // Die Hoechstdauer zaehlt erst ab dem Ende des Skriptlaufs, nicht ab dem Start
+        if (jetzt - s.startZeit >= SKRIPT_MAX_MS) return true;
+        if (!s.ende) return false;
+        if (jetzt - (s.endeZeit || s.startZeit) >= BEOBACHTUNG_MAX_MS) return true;
+    } else if (jetzt - s.startZeit >= BEOBACHTUNG_MAX_MS) return true;
     if (s.art === 'app' && !s.bewegt && jetzt - s.startZeit < APP_REAKTION_MS) return false;
     const g = geraeteInfo[s.key];
     const moving = existsState(g.movingDp) ? getState(g.movingDp) : null;

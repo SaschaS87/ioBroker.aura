@@ -82,6 +82,7 @@ function patched({ trockenlauf, reaktionMs = 400, pauseMs = 150, fahrzeitMs = 30
     sub(/const BEOBACHTUNG_MAX_MS = \d+;/, 'const BEOBACHTUNG_MAX_MS = 3000;');
     sub(/const APP_REAKTION_MS = \d+;/, 'const APP_REAKTION_MS = 500;');
     sub(/const ANLAUF_SPERRE_MS = \d+;/, 'const ANLAUF_SPERRE_MS = 0;');
+    sub(/const SKRIPT_MAX_MS = \d+;/, 'const SKRIPT_MAX_MS = 20000;');
     return s;
 }
 
@@ -356,6 +357,20 @@ const SZENE_EINS = JSON.stringify({ sceneId: 's-eins' });
     const f = sc.fahrten();
     check('S1) Live-Szenenlauf: genau 1 Eintrag, quelle "befehl", kein Aussen-/App-Eintrag', f.length === 1 && f[0].quelle === 'befehl', JSON.stringify(f.map((e) => [e.quelle, e.auslöser])));
     check('S1) alle Sitzungen geschlossen', sc.sitzungen() === 0);
+}
+
+// ── S2 Skriptlauf laenger als BEOBACHTUNG_MAX_MS: Sitzung bleibt bis zum Ende des Laufs ──
+{
+    const sc = await start({ trockenlauf: false, fahrMs: 4000 });
+    sc.extern(BEFEHL, JSON.stringify({ sceneId: 's-test' }), { from: APP });
+    await sleep(3400); // > BEOBACHTUNG_MAX_MS (3000), der Lauf wartet noch auf den Raffstore
+    check('S2) Lauf laeuft noch', sc.laeufe() === 1);
+    sc.geraet(RAFF, 60); // die Box meldet weiter Positionen
+    await sc.idle();
+    await sleep(1000);
+    const f = sc.fahrten();
+    check('S2) kein Aussen-Eintrag mitten im langen Lauf', f.length === 1 && f[0].quelle === 'befehl', JSON.stringify(f.map((e) => [e.quelle, e.auslöser])));
+    check('S2) Sitzungen am Ende geschlossen', sc.sitzungen() === 0);
 }
 
 // ── T1 Trockenlauf: nie auf tahoma.1.* schreiben ──

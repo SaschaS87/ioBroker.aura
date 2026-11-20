@@ -154,11 +154,11 @@ export function useFahrtenLog(root: string, floors: ShutterFloorDef[]): { laeufe
 
         const neu = parseList<RawEintrag>(fahrten.value);
         const roh = neu.length ? neu : parseList<RawEintrag>(status.value, 'letzte30');
-        const grenze = tagNr(new Date()) - 6 * 86_400_000;
+        const h = new Date();
+        const grenze = new Date(h.getFullYear(), h.getMonth(), h.getDate() - 6).getTime();
         const ids = new Set<string>();
         return roh
             .filter((e) => e && typeof e.zeit === 'string' && !isNaN(new Date(e.zeit).getTime()))
-            .filter((e) => tagNr(new Date(e.zeit as string)) >= grenze - 3_600_000)
             .map((e): Lauf => {
                 const a = e.auslöser ?? '';
                 let art: LaufArt = 'unbekannt';
