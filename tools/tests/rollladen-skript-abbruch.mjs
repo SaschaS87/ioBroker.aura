@@ -34,6 +34,7 @@ const check = (name, ok, detail = '') => {
 const ROOT = '0_userdata.0.Rollladen_Dev';
 const BEFEHL = `${ROOT}.Befehl`;
 const STATUS = `${ROOT}.Status`;
+const FAHRTEN = `${ROOT}.Fahrten`;
 const WOHNZ = 'tahoma.1.devices.Wohnz_gross.states.core:ClosureState';
 const WOHNZ_MOVING = 'tahoma.1.devices.Wohnz_gross.states.core:MovingState';
 const RAFF = 'tahoma.1.devices.Raffstore_(Garten).states.core:ClosureState';
@@ -333,7 +334,7 @@ const SZENE_ABBRUCH = JSON.stringify({ abort: 's-test' });
     const st = sc.status();
     check('6) kein Lauf: der Abbruch wird bestaetigt (ack:true)', sc.befehl().val === SZENE_ABBRUCH && sc.befehl().ack === true);
     check('6) kein Lauf: Eintrag "0 Läufe" in letzte30', st.letzte30.length === 1 && st.letzte30[0].laeufe === 0 && /0 Läufe/.test(st.letzte30[0].hinweis), JSON.stringify(st.letzte30));
-    check('6) kein Lauf: sonst nichts (nur Befehl-Bestaetigung und Status, nichts auf tahoma.1.*)', neu.every((w) => w.id === BEFEHL || w.id === STATUS) && sc.tahomaWrites().length === 0, JSON.stringify(neu.map((w) => w.id)));
+    check('6) kein Lauf: sonst nichts (nur Befehl-Bestaetigung, Status und Fahrten, nichts auf tahoma.1.*)', neu.every((w) => w.id === BEFEHL || w.id === STATUS || w.id === FAHRTEN) && sc.tahomaWrites().length === 0, JSON.stringify(neu.map((w) => w.id)));
 }
 
 // ── (7) Alte Befehlsformen und ungueltige Befehle ──

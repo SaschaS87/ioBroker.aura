@@ -765,7 +765,7 @@ export function ScenesHome({ m, setView, edit }: W & { edit: boolean }) {
 // ── Kopfgruppe der Liste ───────────────────────────────────────────────
 
 /** Kopfgruppe der Liste: zwei Zeilen „Zeitplan" und „Szenen". */
-export function PlanTiles({ m, open, extra }: { m: PlanModel; open: (t: Tab) => void; extra?: ReactNode }) {
+export function PlanTiles({ m, open }: { m: PlanModel; open: (t: Tab) => void }) {
     const n = nextRun(m);
     return (
         <div className="sf-group aura-fl-card">
@@ -799,7 +799,6 @@ export function PlanTiles({ m, open, extra }: { m: PlanModel; open: (t: Tab) => 
                 </span>
                 <ChevronRight size={18} className="sf-chev aura-fl-chev" />
             </button>
-            {extra}
         </div>
     );
 }

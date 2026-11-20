@@ -243,3 +243,57 @@ body[data-fl-variant] .pp-page .pw-feder.is-all svg {
     fill: currentColor;
     fill-opacity: 0.85;
 }
+
+/* ── Letzte Fahrten (lf-*) ─────────────────────────────────────────────── */
+/* Nur Raster-Maße (--fl-*) und Theme-Variablen, keine eigenen Ränder oder Zeilenhöhen. */
+
+body[data-fl-variant] .lf-ico.is-log {
+    background: var(--accent, var(--fl-ok));
+}
+body[data-fl-variant] .lf-ico.is-fehler {
+    background: var(--fl-crit);
+}
+body[data-fl-variant] .lf-ico.is-warn {
+    background: var(--fl-warn);
+}
+body[data-fl-variant] .lf-sub-fehler {
+    color: var(--fl-crit);
+}
+
+/* Häkchen / Strich / Warnung rechts in einer Rollladen-Zeile */
+body[data-fl-variant] .lf-mark {
+    flex-shrink: 0;
+    margin-right: 6px;
+}
+body[data-fl-variant] .lf-mark.is-ok {
+    color: var(--fl-ok);
+}
+body[data-fl-variant] .lf-mark.is-idle {
+    color: var(--text-secondary);
+    opacity: 0.6;
+}
+body[data-fl-variant] .lf-mark.is-fehler {
+    color: var(--fl-crit);
+}
+body[data-fl-variant] .lf-mark.is-warn {
+    color: var(--fl-warn);
+}
+
+/* Wert rechts in einer Überblick-Zeile (Nebentext 15 px) */
+body[data-fl-variant] .lf-val {
+    flex-shrink: 0;
+    max-width: 62%;
+    margin-right: 6px;
+    font-size: var(--fl-font-meta);
+    color: var(--text-secondary);
+    text-align: right;
+}
+
+/* Abschnittstitel mit Inhalt rechts */
+body[data-fl-variant] .lf-head {
+    justify-content: space-between;
+}
+
+body[data-fl-variant] .lf-ico.is-hand {
+    background: color-mix(in srgb, var(--text-secondary) 80%, transparent);
+}

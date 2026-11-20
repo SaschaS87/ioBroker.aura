@@ -42,6 +42,23 @@
 // Fahrzeit (Position, bei Raffstore mit Lamelle zusaetzlich fuer die Lamelle), damit sich der
 // Abbruch auf dem Pi pruefen laesst. Gesendet wird dabei weiterhin nichts auf tahoma.1.*.
 //
+// Letzte Fahrten (Feature 32, Version 0.5.0): `${ROOT}.Fahrten` (string/json, nur lesbar) ist ein JSON-Array
+// aller Fahrten der letzten 7 Kalendertage (heute + 6 Tage davor, Europe/Berlin), neueste zuerst. Es wird
+// nur ereignisgesteuert geschrieben (neue Fahrt, Start, taeglich 00:06 beim Kuerzen). `Status.letzte30`
+// bleibt als die ersten 30 Eintraege daraus erhalten (aeltere App-Staende). Sicherheitskappe MAX_FAHRTEN.
+// Eintrag: { id, zeit (ISO, Start), auslöser, quelle, dauerS?, ziele: [{ key, position: {aktion:'position',
+// ziel, ist, ergebnis}, lamelle: {...}|null }], trockenlauf, abgebrochen? }
+//   quelle 'plan' = Wochenplan-Minutentakt, 'befehl' = Sofort-Befehl der App (Szene), 'abbruch' = Abbruch einer
+//   Szene, 'app' = Einzelbefehl der App an einen Rollladen, 'aussen' = Fahrt ohne eigenen oder App-Befehl
+//   (z. B. Wandschalter, Fernbedienung; das Skript nennt das neutral "Von außen").
+// Erkennung App/aussen (nur lesend, auch im Trockenlauf): App-Einzelbefehle sind ack:false-Schreibvorgaenge auf
+// die Befehls-DPs (commands.up/down/stop, posDp, slowPosDp, slatDp) mit from in APP_FROM. Fahrten von aussen sind
+// ack:true-Aenderungen von Position/MovingState/Lamelle, waehrend weder das Skript noch die App einen Befehl
+// offen haben. Eine Sitzung je Rollladen faehrt, bis MovingState false ist und BEOBACHTUNG_RUHE_MS nichts mehr
+// passiert (oder BEOBACHTUNG_MAX_MS). 60 s nach Skriptstart und nach einer Aenderung von
+// tahoma.1.info.connection wird nichts erkannt (ANLAUF_SPERRE_MS), Positionsereignisse ohne gueltigen
+// vorherigen ack:true-Wert werden ignoriert. Netto-Bewegung unter 3 ohne Lamelle zaehlt nicht als Fahrt.
+//
 // Race Condition beim allerersten Start (C1): sicherstellenObjekte() wird
 // jetzt abgewartet (await createStateAsync/setObjectAsync), bevor Abos und
 // Zeitplaene angemeldet werden - vorher konnte kalenderAktualisieren() auf
@@ -100,7 +117,7 @@
 
 const ROOT = '0_userdata.0.Rollladen_Dev';
 const TROCKENLAUF = true;
-const VERSION = '0.4.2-dev';
+const VERSION = '0.5.0-dev';
 // Nur bei TROCKENLAUF === true wirksam: so lange "faehrt" ein Geraet zum Schein (Abbruch-Pruefung alle
 // 250 ms). Raffstore mit Lamelle: dieselbe Zeit noch einmal fuer die Lamelle. Im Dev-Betrieb dauert die
 // Bestaetigung eines Szenen-Befehls bei Raffstore-Szenen dadurch ueber 5 s - "Skript antwortet nicht"
@@ -212,6 +229,60 @@ let status = {
     trockenlauf: TROCKENLAUF,
     feiertage: null, // wird von istHeuteFeiertag() befuellt
 };
+
+// ── Fahrtenspeicher (Feature 32): alle Fahrten der letzten 7 Kalendertage, neueste zuerst ──
+// Reine Funktion fahrtenKappen: behaelt Eintraege ab (heute - 6 Tage) 00:00 Ortszeit, sortiert, kappt auf MAX_FAHRTEN.
+
+const MAX_FAHRTEN = 1500;
+let fahrten = [];
+let fahrtNr = 0;
+
+function fahrtenKappen(liste, jetzt) {
+    const grenze = datumStr(addTage(jetzt, -6));
+    return liste
+        .filter((e) => e && typeof e.zeit === 'string' && !isNaN(new Date(e.zeit).getTime()) && datumStr(new Date(e.zeit)) >= grenze)
+        .sort((a, b) => new Date(b.zeit).getTime() - new Date(a.zeit).getTime())
+        .slice(0, MAX_FAHRTEN);
+}
+
+function fahrtenSpeichern() {
+    setState(`${ROOT}.Fahrten`, JSON.stringify(fahrten), true);
+}
+
+// quelle: 'plan' | 'befehl' | 'abbruch' | 'app' | 'aussen'
+function fahrtHinzufuegen(eintrag, quelle) {
+    eintrag.id = `${Date.now().toString(36)}-${++fahrtNr}`;
+    if (quelle) eintrag.quelle = quelle;
+    fahrten = fahrtenKappen([eintrag].concat(fahrten), new Date());
+    status.letzte30 = fahrten.slice(0, 30);
+    fahrtenSpeichern();
+}
+
+// Beim Start: .Fahrten tolerant lesen; ist es leer, aus dem gespeicherten Status.letzte30 uebernehmen (Uebergang).
+function fahrtenLesen(text) {
+    if (typeof text !== 'string' || !text.trim()) return [];
+    try {
+        const p = JSON.parse(text);
+        return Array.isArray(p) ? p.filter((e) => e && typeof e === 'object' && typeof e.zeit === 'string' && !isNaN(new Date(e.zeit).getTime())) : [];
+    } catch (e) {
+        return [];
+    }
+}
+
+function fahrtenLaden() {
+    let liste = fahrtenLesen(rohwertVon(`${ROOT}.Fahrten`));
+    if (!liste.length) {
+        try {
+            const st = JSON.parse(rohwertVon(`${ROOT}.Status`));
+            if (st && Array.isArray(st.letzte30)) liste = st.letzte30.filter((e) => e && typeof e === 'object' && typeof e.zeit === 'string');
+        } catch (e) {
+            // kein gueltiger Status: Liste bleibt leer
+        }
+    }
+    fahrten = fahrtenKappen(liste, new Date());
+    status.letzte30 = fahrten.slice(0, 30);
+    fahrtenSpeichern();
+}
 
 // ── Laeufe (Abbruch, Feature 30 Phase 2) ──────────────────────────────────
 // Jeder Fahrauftrag (fuehreZieleAus) legt einen Lauf an. sceneIds = alle Szenen des Laufs (leer bei einem
@@ -829,6 +900,7 @@ async function fahreEinzelgeraet(ziel, lauf) {
         posErgebnis = { aktion: 'position', ziel: ziel.closed, ist: istPos, ergebnis: text, leise, dp: posZielDp };
     } else {
         posGesendetSeit = Date.now();
+        sitzungBelegen(lauf, ziel.key);
         const r = await sendeMitWiederholung(geraet, posZielDp, ziel.closed, geraet.posDp, lauf);
         if (r.abgebrochen) {
             // Abbruch ist kein Fehler: kein setzeQuellenFehler
@@ -862,6 +934,7 @@ async function fahreEinzelgeraet(ziel, lauf) {
             const abbruch = await wartenAbbrechbar(TROCKENLAUF_FAHRZEIT_MS, lauf);
             lamelleErgebnis = { aktion: 'lamelle', ziel: ziel.slat, ist: istSlat, ergebnis: abbruch ? 'abgebrochen' : 'würde fahren (Trockenlauf)' };
         } else {
+            sitzungBelegen(lauf, ziel.key);
             const r = await sendeMitWiederholung(geraet, geraet.slatDp, ziel.slat, geraet.slatDp, lauf);
             if (r.abgebrochen) {
                 lamelleErgebnis = { aktion: 'lamelle', ziel: ziel.slat, ist: istSlat, ergebnis: 'abgebrochen' };
@@ -886,11 +959,6 @@ async function fahreZiele(ziele, lauf) {
     return Promise.all(ziele.map((ziel) => fahreEinzelgeraet(ziel, lauf)));
 }
 
-function letzte30Hinzufuegen(eintrag) {
-    status.letzte30.unshift(eintrag);
-    if (status.letzte30.length > 30) status.letzte30.length = 30;
-}
-
 // quelle: 'plan' (Minutentakt) oder 'befehl' (Sofort-Befehl); nur fuer den Lauf-Eintrag und das Log.
 async function fuehreZieleAus(auslöser, szenen, zieleFn, callback, quelle) {
     const lauf = neuerLauf(szenen, quelle);
@@ -899,7 +967,7 @@ async function fuehreZieleAus(auslöser, szenen, zieleFn, callback, quelle) {
         if (!ziele.length) {
             const eintrag = { zeit: isoJetzt(), auslöser, ziele: [], hinweis: 'Keine Ziel-Geräte (Szenen leer oder unbekannt)', trockenlauf: TROCKENLAUF };
             if (abgebrochen(lauf)) eintrag.abgebrochen = true;
-            letzte30Hinzufuegen(eintrag);
+            fahrtHinzufuegen(eintrag, quelle);
             statusSchreiben();
             if (callback) callback(eintrag);
             return eintrag;
@@ -907,11 +975,12 @@ async function fuehreZieleAus(auslöser, szenen, zieleFn, callback, quelle) {
         const ergebnisse = await fahreZiele(ziele, lauf);
         const eintrag = { zeit: isoJetzt(), auslöser, ziele: ergebnisse, trockenlauf: TROCKENLAUF };
         if (abgebrochen(lauf)) eintrag.abgebrochen = true;
-        letzte30Hinzufuegen(eintrag);
+        fahrtHinzufuegen(eintrag, quelle);
         statusSchreiben();
         if (callback) callback(eintrag);
         return eintrag;
     } finally {
+        sitzungFreigeben(lauf);
         laufBeenden(lauf);
     }
 }
@@ -923,6 +992,242 @@ function fuehreAus(auslöser, target, callback, quiet = false, quelle = 'plan') 
 // Ein ganzer Plan-Eintrag (ein oder mehrere Ziele), siehe zieleAusEintrag.
 function fuehreEintragAus(eintrag, callback) {
     return fuehreZieleAus(`Plan ${eintrag.id} → ${zielBeschreibungEintrag(eintrag)}`, szenenVonEintrag(eintrag), () => zieleAusEintrag(eintrag), callback, 'plan');
+}
+
+// ── Beobachtung je Rollladen (Feature 32): Einzelbefehle der App und Fahrten von aussen ──
+// Nur lesend (auch im Trockenlauf). Je Rollladen gibt es hoechstens eine offene Sitzung:
+//   'skript' = das Skript faehrt selbst (erzeugt beim Abschluss keinen Eintrag, der Lauf steht schon in fahrten),
+//   'app'    = Einzelbefehl der App (ack:false-Schreibvorgang mit from in APP_FROM),
+//   'aussen' = Bewegung ohne eigenen oder App-Befehl (Wandschalter, Fernbedienung ...).
+
+const APP_FROM = ['system.adapter.web.0'];
+const BEOBACHTUNG_TAKT_MS = 1000;
+const BEOBACHTUNG_RUHE_MS = 15000;
+const BEOBACHTUNG_MAX_MS = 180000;
+const APP_REAKTION_MS = 20000;
+const ANLAUF_SPERRE_MS = 60000;
+let anlaufZeit = 0;
+
+// DP-ID -> { key, art }. Befehle der App: up/down/stop/pos/slow/slat; Beobachtung: pos/moving/slat.
+const befehlsDps = {};
+const beobachtDps = {};
+const geraeteInfo = {};
+for (const key of Object.keys(GERAETE)) {
+    const g = GERAETE[key];
+    const basis = g.posDp.replace(/states\.core:ClosureState$/, '');
+    const info = { key, posDp: g.posDp, slatDp: g.slatDp || null, movingDp: `${basis}states.core:MovingState` };
+    geraeteInfo[key] = info;
+    befehlsDps[`${basis}commands.up`] = { key, art: 'up' };
+    befehlsDps[`${basis}commands.down`] = { key, art: 'down' };
+    befehlsDps[`${basis}commands.stop`] = { key, art: 'stop' };
+    befehlsDps[g.posDp] = { key, art: 'pos' };
+    if (g.slowPosDp) befehlsDps[g.slowPosDp] = { key, art: 'slow' };
+    if (g.slatDp) befehlsDps[g.slatDp] = { key, art: 'slat' };
+    beobachtDps[g.posDp] = { key, art: 'pos' };
+    beobachtDps[info.movingDp] = { key, art: 'moving' };
+    if (g.slatDp) beobachtDps[g.slatDp] = { key, art: 'slat' };
+}
+
+const sitzungen = new Map();
+let beobachtungLaeuft = false;
+
+// Letzter bestaetigter (ack:true) Zahlenwert. Liegt auf dem DP gerade ein unbestaetigter Befehl (obj.id === dp),
+// gilt der vorherige bestaetigte Wert aus obj.oldState.
+function ackWert(dp, obj) {
+    if (obj && obj.id === dp) {
+        const o = obj.oldState;
+        return o && o.ack === true && typeof o.val === 'number' ? o.val : null;
+    }
+    const s = getState(dp);
+    return s && s.ack === true && typeof s.val === 'number' ? s.val : null;
+}
+
+function sitzungNeu(key, art, obj) {
+    const g = geraeteInfo[key];
+    const jetzt = Date.now();
+    const s = {
+        art,
+        key,
+        startZeit: jetzt,
+        startPos: ackWert(g.posDp, obj),
+        startSlat: g.slatDp ? ackWert(g.slatDp, obj) : null,
+        befohlen: null,
+        befohlenSlat: null,
+        stopp: false,
+        bewegt: false,
+        ende: false,
+        zaehler: 0,
+        letzteAenderung: jetzt,
+    };
+    sitzungen.set(key, s);
+    beobachtungStarten();
+    return s;
+}
+
+// Skriptlauf belegt den Rollladen (vor dem ersten Sendeversuch); lauf.belegt merkt sich, was dieser Lauf freigeben muss.
+function sitzungBelegen(lauf, key) {
+    if (!lauf || !geraeteInfo[key]) return;
+    if (!lauf.belegt) lauf.belegt = [];
+    if (lauf.belegt.includes(key)) return;
+    lauf.belegt.push(key);
+    const alt = sitzungen.get(key);
+    if (alt && alt.art === 'skript') {
+        alt.zaehler++;
+        alt.ende = false;
+        return;
+    }
+    if (alt) {
+        sitzungen.delete(key);
+        sitzungAbschliessen(alt);
+    }
+    sitzungNeu(key, 'skript', null).zaehler = 1;
+}
+
+function sitzungFreigeben(lauf) {
+    if (!lauf || !lauf.belegt) return;
+    for (const key of lauf.belegt) {
+        const s = sitzungen.get(key);
+        if (s && s.art === 'skript' && --s.zaehler <= 0) {
+            s.ende = true;
+            s.letzteAenderung = Date.now();
+        }
+    }
+    lauf.belegt = [];
+}
+
+function beobachtungStarten() {
+    if (beobachtungLaeuft) return;
+    beobachtungLaeuft = true;
+    setTimeout(beobachtungsTakt, BEOBACHTUNG_TAKT_MS);
+}
+
+// setTimeout-Kette statt setInterval, laeuft nur solange Sitzungen offen sind
+function beobachtungsTakt() {
+    beobachtungLaeuft = false;
+    try {
+        const jetzt = Date.now();
+        for (const s of Array.from(sitzungen.values())) {
+            if (!sitzungFertig(s, jetzt)) continue;
+            sitzungen.delete(s.key);
+            if (s.art !== 'skript') sitzungAbschliessen(s);
+        }
+    } catch (e) {
+        log(`${SKRIPTNAME}: Beobachtung: ${e.message}`, 'warn');
+    }
+    if (sitzungen.size) beobachtungStarten();
+}
+
+function sitzungFertig(s, jetzt) {
+    if (jetzt - s.startZeit >= BEOBACHTUNG_MAX_MS) return true;
+    if (s.art === 'skript' && !s.ende) return false;
+    if (s.art === 'app' && !s.bewegt && jetzt - s.startZeit < APP_REAKTION_MS) return false;
+    const g = geraeteInfo[s.key];
+    const moving = existsState(g.movingDp) ? getState(g.movingDp) : null;
+    if (moving && moving.val === true) return false;
+    const pos = getState(g.posDp);
+    const letzte = Math.max(s.letzteAenderung, moving ? moving.lc || 0 : 0, pos ? pos.lc || 0 : 0);
+    return jetzt - letzte >= BEOBACHTUNG_RUHE_MS;
+}
+
+// Ergebnis fuer Position oder Lamelle; null = nichts zu melden.
+function beobachtungErgebnis(s, start, ende, befohlen) {
+    const app = s.art === 'app';
+    const netto = start !== null && ende !== null ? Math.abs(ende - start) : 0;
+    if (netto >= 3) return app ? (s.stopp ? 'angehalten (App)' : 'gefahren (App)') : 'gefahren (von außen erkannt)';
+    if (!app || befohlen === null) return null;
+    if (start !== null && Math.abs(befohlen - start) <= 3) return 'bereits am Ziel';
+    if (!s.bewegt && !s.stopp) return 'fehlgeschlagen: keine Bewegung erkannt';
+    return null;
+}
+
+function sitzungAbschliessen(s) {
+    const g = geraeteInfo[s.key];
+    const endPos = ackWert(g.posDp);
+    const endSlat = g.slatDp ? ackWert(g.slatDp) : null;
+    const pErg = beobachtungErgebnis(s, s.startPos, endPos, s.befohlen);
+    const lErg = g.slatDp ? beobachtungErgebnis(s, s.startSlat, endSlat, s.befohlenSlat) : null;
+    if (!pErg && !lErg) return;
+    const fehl = (e) => typeof e === 'string' && /^fehlgeschlagen/.test(e);
+    const position = {
+        aktion: 'position',
+        ziel: fehl(pErg) ? s.befohlen : endPos,
+        ist: s.startPos,
+        ergebnis: pErg || 'bereits am Ziel',
+    };
+    if (s.befohlen !== null) position.befohlen = s.befohlen;
+    const lamelle = lErg
+        ? { aktion: 'lamelle', ziel: fehl(lErg) ? s.befohlenSlat : endSlat, ist: s.startSlat, ergebnis: lErg }
+        : null;
+    const app = s.art === 'app';
+    const eintrag = {
+        zeit: new Date(s.startZeit).toISOString(),
+        auslöser: `${app ? 'Einzeln App' : 'Von außen'} → Gerät "${s.key}"`,
+        dauerS: Math.max(0, Math.round((s.letzteAenderung - s.startZeit) / 1000)),
+        ziele: [{ key: s.key, position, lamelle }],
+        trockenlauf: TROCKENLAUF,
+    };
+    fahrtHinzufuegen(eintrag, app ? 'app' : 'aussen');
+    statusSchreiben();
+}
+
+// Einzelbefehl der App (ack:false) auf einen Befehls-DP
+function appBefehl(obj) {
+    if (!obj || !obj.state || !APP_FROM.includes(obj.state.from)) return;
+    const info = befehlsDps[obj.id];
+    if (!info) return;
+    let s = sitzungen.get(info.key);
+    if (s && s.art === 'skript') return;
+    if (s && s.art === 'aussen') {
+        sitzungen.delete(info.key);
+        sitzungAbschliessen(s);
+        s = null;
+    }
+    if (!s && info.art === 'stop') return;
+    const val = Number(obj.state.val);
+    if ((info.art === 'pos' || info.art === 'slow' || info.art === 'slat') && !isFinite(val)) return;
+    if (!s) s = sitzungNeu(info.key, 'app', obj);
+    s.letzteAenderung = Date.now();
+    if (info.art === 'up') s.befohlen = 0;
+    else if (info.art === 'down') s.befohlen = 100;
+    else if (info.art === 'pos' || info.art === 'slow') s.befohlen = val;
+    else if (info.art === 'slat') s.befohlenSlat = val;
+    else if (info.art === 'stop') s.stopp = true;
+}
+
+// Aenderung von Position, MovingState oder Lamelle (ack:true)
+function bewegungEreignis(obj) {
+    const info = obj && obj.state ? beobachtDps[obj.id] : null;
+    if (!info) return;
+    const jetzt = Date.now();
+    const s = sitzungen.get(info.key);
+    if (s) {
+        s.letzteAenderung = jetzt;
+        if (info.art !== 'moving' || obj.state.val === true) s.bewegt = true;
+        return;
+    }
+    if (jetzt - anlaufZeit < ANLAUF_SPERRE_MS) return;
+    const verbindung = getState('tahoma.1.info.connection');
+    if (verbindung && verbindung.lc && jetzt - verbindung.lc < ANLAUF_SPERRE_MS) return;
+    const alt = obj.oldState;
+    if (info.art === 'pos') {
+        if (!alt || alt.ack !== true || typeof alt.val !== 'number' || typeof obj.state.val !== 'number') return;
+        if (Math.abs(obj.state.val - alt.val) < 1) return;
+        const neu = sitzungNeu(info.key, 'aussen', null);
+        neu.startPos = alt.val;
+        neu.bewegt = true;
+    } else if (info.art === 'moving') {
+        if (obj.state.val !== true) return;
+        sitzungNeu(info.key, 'aussen', null).bewegt = true;
+    }
+}
+
+function beobachtungAnmelden() {
+    on({ id: Object.keys(befehlsDps), ack: false }, appBefehl);
+    const ids = (art) => Object.keys(beobachtDps).filter((id) => beobachtDps[id].art === art);
+    for (const art of ['pos', 'moving', 'slat']) {
+        const liste = ids(art);
+        if (liste.length) on({ id: liste, ack: true, change: 'ne' }, bewegungEreignis);
+    }
 }
 
 // ── Minuetlicher Takt (Punkt 5) ────────────────────────────────────────────
@@ -980,7 +1285,7 @@ function sofortBefehl(obj) {
             hinweis: `${n} ${n === 1 ? 'Lauf' : 'Läufe'} getroffen`,
             trockenlauf: TROCKENLAUF,
         };
-        letzte30Hinzufuegen(eintrag);
+        fahrtHinzufuegen(eintrag, 'abbruch');
         statusSchreiben();
         log(
             `${SKRIPTNAME}: Abbruch der Szene "${befehl.abort}": ${eintrag.hinweis}${n ? ` (Quelle: ${getroffen.map((l) => l.quelle).join(', ')})` : ''}`,
@@ -1013,6 +1318,7 @@ async function sicherstellenObjekte() {
         { id: `${ROOT}.Einstellungen`, wert: JSON.stringify(DEFAULT_SETTINGS), common: { name: 'Einstellungen', type: 'string', role: 'json', read: true, write: true, desc: 'Settings als JSON (master/pausedTodayDate/holidayMode)' } },
         { id: `${ROOT}.Befehl`, wert: '', common: { name: 'Befehl', type: 'string', role: 'json', read: true, write: true, desc: 'Sofort-Befehl: sceneId als String oder {"sceneId":"..."} = fahren, {"abort":"<sceneId>"} = abbrechen' } },
         { id: `${ROOT}.Status`, wert: JSON.stringify(status), common: { name: 'Status', type: 'string', role: 'json', read: true, write: false, desc: 'Protokoll/Vorschau als JSON, siehe Skriptkopf' } },
+        { id: `${ROOT}.Fahrten`, wert: '[]', common: { name: 'Fahrten', type: 'string', role: 'json', read: true, write: false, desc: 'Fahrten der letzten 7 Tage (JSON-Array), siehe Skriptkopf' } },
         { id: `${ROOT}.Kalender`, wert: '[]', common: { name: 'Kalender', type: 'string', role: 'json', read: true, write: false, desc: 'Heute + 7 Tage: Sonnenzeiten, Feiertag' } },
     ];
     for (const a of anlegen) {
@@ -1036,7 +1342,9 @@ function statusSchreiben() {
         status.läuftSeit = isoJetzt();
         status.version = VERSION;
         status.trockenlauf = TROCKENLAUF;
+        anlaufZeit = Date.now();
 
+        fahrtenLaden();
         ladeSzenen();
         ladeWochenplan();
         ladeEinstellungen();
@@ -1051,6 +1359,13 @@ function statusSchreiben() {
 
         schedule('* * * * *', minuetlicherTakt);
         schedule('5 0 * * *', kalenderAktualisieren);
+        schedule('6 0 * * *', () => {
+            fahrten = fahrtenKappen(fahrten, new Date());
+            status.letzte30 = fahrten.slice(0, 30);
+            fahrtenSpeichern();
+            statusSchreiben();
+        });
+        beobachtungAnmelden();
 
         log(`${SKRIPTNAME}: gestartet (Version ${VERSION}, Trockenlauf=${TROCKENLAUF})`, 'info');
     } catch (e) {

@@ -24,13 +24,13 @@ interface PlanPageProps {
     pop: () => void;
     reportDirty: (uid: number, dirty: boolean) => void;
     statusPage?: ReactNode;
-    draftPage?: DraftPage;
+    fahrtenPage?: FahrtenPage;
 }
 
-/** Inhalt einer Entwurfs-Seite (nur Dev-Vorschau) */
-export type DraftPage = (r: Extract<Route, { v: 'draft' }>, push: (r: Route) => void) => ReactNode;
+/** Inhalt der Seiten „Letzte Fahrten" und eines einzelnen Laufs */
+export type FahrtenPage = (r: Extract<Route, { v: 'fahrten' | 'lauf' }>, push: (r: Route) => void) => ReactNode;
 
-function PlanPage({ route, parent, m, push, pop, reportDirty, statusPage, draftPage }: PlanPageProps) {
+function PlanPage({ route, parent, m, push, pop, reportDirty, statusPage, fahrtenPage }: PlanPageProps) {
     const [edit, setEdit] = useState(false);
     const [slot, setSlot] = useState<HTMLElement | null>(null);
     // Zurueck-Waechter des Editors: false = der Editor fragt nach, die Seite bleibt
@@ -88,8 +88,8 @@ function PlanPage({ route, parent, m, push, pop, reportDirty, statusPage, draftP
         );
     } else if (route.v === 'status') {
         content = <div className="pw-home aura-fl-status-page">{statusPage}</div>;
-    } else if (route.v === 'draft') {
-        content = <div className="pw-home aura-fl-scope">{draftPage?.(route, push)}</div>;
+    } else if (route.v === 'fahrten' || route.v === 'lauf') {
+        content = <div className="pw-home aura-fl-scope">{fahrtenPage?.(route, push)}</div>;
     } else if (route.v === 'scene') {
         content = (
             <SceneEditor
@@ -136,12 +136,12 @@ export function PlannerStack({
     m,
     list,
     statusPage,
-    draftPage,
+    fahrtenPage,
 }: {
     m: PlanModel;
     list: (open: (t: Tab) => void, push: (r: Route) => void) => ReactNode;
-    /** Seiten der Dev-Entwürfe (nur Dev-Vorschau) */
-    draftPage?: DraftPage;
+    /** Seiten Letzte Fahrten und Lauf */
+    fahrtenPage?: FahrtenPage;
     /** Inhalt der Unterseite „Status" (nur Facelift-Entwürfe, die den Status auf eine Unterseite legen) */
     statusPage?: ReactNode;
 }) {
@@ -185,7 +185,7 @@ export function PlannerStack({
                     pop={pop}
                     reportDirty={reportDirty}
                     statusPage={statusPage}
-                    draftPage={draftPage}
+                    fahrtenPage={fahrtenPage}
                 />
             ),
         })),

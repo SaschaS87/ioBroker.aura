@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Activity, ChevronRight } from 'lucide-react';
 import type { WidgetProps } from '../../../types';
 import type { PendingState } from '../shuttershared/useShutterDevice';
@@ -15,27 +15,11 @@ import { RollPlanTile } from './planner/RollPlanTile';
 import { PlannerStack } from './planner/PlannerStack';
 import { PlanTiles, type Tab } from './planner/PlanWindows';
 import type { Route } from './planner/routes';
-import type { DraftPage } from './planner/PlannerStack';
-import { useTabHidden } from '../../common/ios';
-// „Letzte Fahrten"-Entwürfe: nur Dev-Vorschau. Alle Verwender hängen hinter import.meta.env.DEV,
-// im Build fällt der Code weg (siehe Steuerung/Entwurfs-Umschalter in der Dev-Vorschau).
-import { useFahrtenDraftStore, type FahrtenDraft } from './preview/fahrtenDraft';
-import { useFahrtenLog, type Lauf } from './preview/fahrtenModel';
-import {
-    FahrtenAutomatikRow,
-    FahrtenPageA,
-    FahrtenPageB,
-    FahrtenPageC,
-    FahrtenSectionB,
-    LaufPageA,
-} from './preview/FahrtenDrafts';
+import type { FahrtenPage as FahrtenPageFn } from './planner/PlannerStack';
+import { useFahrtenLog } from './fahrten/fahrtenModel';
+import { FahrtenPage, FahrtenStatusRow, LaufPage } from './fahrten/FahrtenPages';
 import './ShutterFloorsWidget.css';
 import './ShutterFloorsFacelift.css';
-
-const FahrtenDraftSwitch = import.meta.env.DEV ? lazy(() => import('./preview/FahrtenDraftSwitch')) : null;
-const useFahrtenDraft = import.meta.env.DEV ? () => useFahrtenDraftStore((s) => s.draft) : (): FahrtenDraft => 'IST';
-const NO_LOG = { laeufe: [] as Lauf[], geladen: false };
-const useLog = import.meta.env.DEV ? useFahrtenLog : (_f: ShutterFloorDef[]) => NO_LOG;
 
 interface ShutterFloorsOptions {
     floors?: ShutterFloorDef[];
@@ -86,11 +70,11 @@ export const ShutterFloorsWidget: React.FC<WidgetProps> = ({ config }) => {
     // Reihenfolge der Hooks gleich bleibt.
     const fav = useFavorites(`${effectivePlannerRoot}.Favoriten`);
 
-    // Dev-Entwürfe „Letzte Fahrten" (im Build: immer 'IST', kein Lesen)
-    const draft = useFahrtenDraft();
-    const log = useLog(floors);
-    const rootRef = useRef<HTMLDivElement>(null);
-    const tabHidden = useTabHidden(rootRef);
+    // „Letzte Fahrten": nur lesen. Die lokale Dev-Vorschau liest bewusst den ECHTEN Ordner (das Dev-Skript unter
+    // Rollladen_Dev läuft im Trockenlauf und hat nur Testeinträge); geschrieben wird hier nie, Schreibvorgänge
+    // des Planers bleiben auf effectivePlannerRoot. Ohne Planer-Stapel gibt es die Zeile nicht, dann nichts lesen.
+    const fahrtenRoot = showPlanner ? (import.meta.env.DEV ? '0_userdata.0.Rollladen' : plannerRoot) : '';
+    const log = useFahrtenLog(fahrtenRoot, floors);
 
     // Sheet-State
     const [sheetDevice, setSheetDevice] = useState<ShutterFloorDeviceDef | null>(null);
@@ -322,25 +306,16 @@ export const ShutterFloorsWidget: React.FC<WidgetProps> = ({ config }) => {
     // samt Begleittext. Ohne Planer-Stapel gibt es keine Unterseite, dann klappen die Zeilen in der Karte auf.
     const hasHealth = showFooter && healthSources.length > 0;
     const hasStatus = hasHealth || signalBoxVisible;
-    const openLog = (push: (r: Route) => void) => () => push({ v: 'draft', title: 'Letzte Fahrten', page: 'list' });
-    const draftRow = (push: (r: Route) => void) =>
-        import.meta.env.DEV && (draft === 'A' || draft === 'C') ? (
-            <FahrtenAutomatikRow laeufe={log.laeufe} onOpen={openLog(push)} />
-        ) : null;
-    const draftPage: DraftPage | undefined = import.meta.env.DEV
-        ? (r, push) => {
-              if (r.page === 'run') return <LaufPageA l={log.laeufe.find((x) => x.id === r.id)} floors={floors} />;
-              if (draft === 'B') return <FahrtenPageB laeufe={log.laeufe} geladen={log.geladen} />;
-              if (draft === 'C') return <FahrtenPageC laeufe={log.laeufe} geladen={log.geladen} floors={floors} />;
-              return (
-                  <FahrtenPageA
-                      laeufe={log.laeufe}
-                      geladen={log.geladen}
-                      onRun={(l) => push({ v: 'draft', title: l.titel, page: 'run', id: l.id })}
-                  />
-              );
-          }
-        : undefined;
+    const fahrtenPage: FahrtenPageFn = (r, push) =>
+        r.v === 'lauf' ? (
+            <LaufPage l={log.laeufe.find((x) => x.id === r.id)} floors={floors} />
+        ) : (
+            <FahrtenPage
+                laeufe={log.laeufe}
+                geladen={log.geladen}
+                onRun={(l) => push({ v: 'lauf', id: l.id, title: l.titel })}
+            />
+        );
     const faceliftBody = (head?: React.ReactNode, open?: (t: Tab) => void, push?: (r: Route) => void) => (
         <div className={`sf aura-fl-scope${connected ? '' : ' is-offline'}`}>
             <div className="aura-fl-stack sf-block sf-block--floors">{floorList}</div>
@@ -352,16 +327,14 @@ export const ShutterFloorsWidget: React.FC<WidgetProps> = ({ config }) => {
                     {head}
                 </section>
             )}
-            {import.meta.env.DEV && draft === 'B' && push && (
-                <FahrtenSectionB laeufe={log.laeufe} geladen={log.geladen} onAll={openLog(push)} />
-            )}
-            {hasStatus && (
+            {(hasStatus || push) && (
                 <section className="aura-fl-section sf-block sf-block--status">
                     <div className="aura-fl-section-head sf-block-head">
                         <h2 className="aura-fl-section-title sf-block-title">Status</h2>
                     </div>
                     <div className="aura-fl-card sf-group sf-status-card">
-                        {open ? (
+                        {push && <FahrtenStatusRow laeufe={log.laeufe} onOpen={() => push({ v: 'fahrten' })} />}
+                        {hasStatus && open ? (
                             <button
                                 type="button"
                                 className="sf-row sf-row--nav aura-fl-row aura-fl-row--nav sf-status-row"
@@ -384,14 +357,14 @@ export const ShutterFloorsWidget: React.FC<WidgetProps> = ({ config }) => {
                                 </span>
                                 <ChevronRight size={18} className="sf-chev aura-fl-chev" />
                             </button>
-                        ) : (
+                        ) : hasStatus ? (
                             <>
                                 {hasHealth && <DataSourceHealthBox sources={healthSources} appearance="row" />}
                                 {signalBoxVisible && (
                                     <SignalStrengthBox devices={signalDevices} updateDp={updateDp} appearance="row" />
                                 )}
                             </>
-                        )}
+                        ) : null}
                     </div>
                 </section>
             )}
@@ -419,12 +392,7 @@ export const ShutterFloorsWidget: React.FC<WidgetProps> = ({ config }) => {
 
     return (
         <PendingContext.Provider value={pendingStore}>
-            <div className="shutter-floors-widget" ref={rootRef}>
-                {FahrtenDraftSwitch && showPlanner && !tabHidden && (
-                    <Suspense fallback={null}>
-                        <FahrtenDraftSwitch />
-                    </Suspense>
-                )}
+            <div className="shutter-floors-widget">
                 {banner}
                 {showPlanner ? (
                     <RollPlanTile
@@ -434,10 +402,8 @@ export const ShutterFloorsWidget: React.FC<WidgetProps> = ({ config }) => {
                             <PlannerStack
                                 m={m}
                                 statusPage={statusPage}
-                                draftPage={draftPage}
-                                list={(open, push) =>
-                                    faceliftBody(<PlanTiles m={m} open={open} extra={draftRow(push)} />, open, push)
-                                }
+                                fahrtenPage={fahrtenPage}
+                                list={(open, push) => faceliftBody(<PlanTiles m={m} open={open} />, open, push)}
                             />
                         )}
                     />

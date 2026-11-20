@@ -9,8 +9,9 @@ export type Route =
     | { v: 'status' }
     | { v: 'scene'; id: string | null }
     | { v: 'entry'; id: string | null; preset?: Partial<PlanEntry> }
-    /** Seite aus einem Dev-Entwurf (nur Dev-Vorschau); Titel und Inhalt liefert der Entwurf */
-    | { v: 'draft'; title: string; page: string; id?: string };
+    /** „Letzte Fahrten": Unterseite nach Tagen; ein Lauf daraus ist eine eigene Seite (id, Titel = Name des Laufs) */
+    | { v: 'fahrten' }
+    | { v: 'lauf'; id: string; title: string };
 /** Eintrag im Stapel; uid macht den Schlüssel auch bei erneutem Öffnen derselben Seite eindeutig. */
 export type StackEntry = Route & { uid: number };
 
@@ -25,7 +26,9 @@ export function pageTitle(r: Route, m: PlanModel): string {
             return 'Einstellungen';
         case 'status':
             return 'Status';
-        case 'draft':
+        case 'fahrten':
+            return 'Letzte Fahrten';
+        case 'lauf':
             return r.title;
         case 'scene':
             return (r.id && m.sceneOf(r.id)?.name) || 'Neue Szene';
