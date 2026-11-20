@@ -20,6 +20,8 @@ import {
     Minus,
     OctagonX,
     Smartphone,
+    Layers,
+    Hand,
 } from 'lucide-react';
 import { useSheetDismiss } from '../../useSheetDismiss';
 import { Seg, DeviceGlyph } from '../planner/parts';
@@ -40,27 +42,14 @@ import {
 // ── Kleinteile ─────────────────────────────────────────────────────────
 
 function LaufIcon({ l }: { l: Lauf }) {
-    if (l.lage === 'fehler')
-        return (
-            <span className="sf-ico aura-fl-row-icon lf-ico is-fehler">
-                <AlertTriangle size={16} />
-            </span>
-        );
-    if (l.art === 'abbruch')
-        return (
-            <span className="sf-ico aura-fl-row-icon lf-ico is-warn">
-                <OctagonX size={16} />
-            </span>
-        );
-    return l.art === 'plan' ? (
-        <span className="sf-ico is-orange aura-fl-row-icon">
-            <CalendarClock size={16} />
-        </span>
-    ) : (
-        <span className="sf-ico is-purple aura-fl-row-icon">
-            <Smartphone size={16} />
-        </span>
-    );
+    const ico = (cls: string, child: ReactNode) => <span className={`sf-ico aura-fl-row-icon ${cls}`}>{child}</span>;
+    if (l.lage === 'fehler') return ico('lf-ico is-fehler', <AlertTriangle size={16} />);
+    if (l.art === 'abbruch' || l.lage === 'warn') return ico('lf-ico is-warn', <OctagonX size={16} />);
+    if (l.art === 'plan') return ico('is-orange', <CalendarClock size={16} />);
+    if (l.art === 'befehl') return ico('is-purple', <Layers size={16} />);
+    if (l.art === 'einzel') return ico('lf-ico is-log', <Smartphone size={16} />);
+    if (l.art === 'aussen') return ico('lf-ico is-hand', <Hand size={16} />);
+    return ico('lf-ico is-hand', <History size={16} />);
 }
 
 function Mark({ s }: { s: ReturnType<typeof zielLage> }) {
@@ -144,7 +133,7 @@ function nachEtage(l: Lauf, floors: ShutterFloorDef[]): { floor: string; ziele: 
 }
 
 const FOOT_LAUF =
-    '„Gefahren" heißt: Die Box hat den Befehl angenommen. Links steht, wo der Rollladen vorher war. Fahrten am Wandschalter oder einzeln in der App stehen hier nicht.';
+    '„Gefahren" heißt: Die Box hat den Befehl angenommen, bei Schalter oder Fernbedienung wurde die Bewegung erkannt. Links steht, wo der Rollladen vorher war.';
 
 function LaufDetail({ l, floors }: { l: Lauf; floors: ShutterFloorDef[] }) {
     return (
@@ -224,7 +213,7 @@ export function FahrtenPageA({
                     title={t.tag}
                     foot={
                         i === tage.length - 1
-                            ? `Die letzten ${laeufe.length} Läufe aus Zeitplan und Szenen.`
+                            ? `${laeufe.length} Fahrten der letzten 7 Tage, ältere fallen täglich heraus.`
                             : undefined
                     }
                 >
@@ -268,24 +257,31 @@ function AufklappLauf({ l, open, toggle, withDay }: { l: Lauf; open: boolean; to
                 </span>
                 <ChevronDown size={18} className="sf-chev aura-fl-chev lf-fold-chev" />
             </button>
-            {open && (
+            {open && (l.art === 'einzel' || l.art === 'aussen') ? (
+                // Einzelfahrt: die Zeile selbst ist schon der Rollladen, aufgeklappt nur Herkunft und Ergebnis
                 <div className="lf-fold-body">
-                    <div className="lf-fold-floor">{`${l.quelle} · ${ergebnisText(l)}`}</div>
-                    {/* nur Rollläden, die etwas getan haben (oder scheiterten); „standen schon" bleibt eine Zeile */}
-                    {l.ziele
-                        .filter((z) => zielLage(z) !== 'stand')
-                        .map((z) => (
-                            <ZielRow key={z.key} z={z} />
-                        ))}
-                    {l.n.stand > 0 && (
-                        <div className="lf-fold-floor lf-fold-rest">
-                            {`Standen schon: ${l.ziele
-                                .filter((z) => zielLage(z) === 'stand')
-                                .map((z) => z.label)
-                                .join(', ')}`}
-                        </div>
-                    )}
+                    <div className="lf-fold-floor lf-fold-rest">{`${l.quelle} · ${zielText(l.ziele[0])}`}</div>
                 </div>
+            ) : (
+                open && (
+                    <div className="lf-fold-body">
+                        <div className="lf-fold-floor">{`${l.quelle} · ${ergebnisText(l)}`}</div>
+                        {/* nur Rollläden, die etwas getan haben (oder scheiterten); „standen schon" bleibt eine Zeile */}
+                        {l.ziele
+                            .filter((z) => zielLage(z) !== 'stand')
+                            .map((z) => (
+                                <ZielRow key={z.key} z={z} />
+                            ))}
+                        {l.n.stand > 0 && (
+                            <div className="lf-fold-floor lf-fold-rest">
+                                {`Standen schon: ${l.ziele
+                                    .filter((z) => zielLage(z) === 'stand')
+                                    .map((z) => z.label)
+                                    .join(', ')}`}
+                            </div>
+                        )}
+                    </div>
+                )
             )}
         </div>
     );
@@ -459,7 +455,7 @@ export function FahrtenPageC({
                     )}
                     <Section
                         title="Alle"
-                        foot={`Die letzten ${laeufe.length} Läufe aus Zeitplan und Szenen. Antippen zeigt jeden Rollladen.`}
+                        foot={`${laeufe.length} Fahrten der letzten 7 Tage, ältere fallen täglich heraus. Antippen zeigt jeden Rollladen.`}
                     >
                         {laeufe.map((l) => (
                             <LaufRow
@@ -478,7 +474,7 @@ export function FahrtenPageC({
                         title={g.floor}
                         foot={
                             i === arr.length - 1
-                                ? 'Je Rollladen die letzte Fahrt, bei der er sich bewegt hat. Einzelfahrten am Schalter fehlen.'
+                                ? 'Je Rollladen die letzte Fahrt, bei der er sich bewegt hat.'
                                 : undefined
                         }
                     >

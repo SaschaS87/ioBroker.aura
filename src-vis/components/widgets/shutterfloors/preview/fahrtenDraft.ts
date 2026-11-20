@@ -15,6 +15,16 @@ export const FAHRTEN_DRAFTS: { key: FahrtenDraft; label: string; name: string }[
 ];
 
 const KEY = 'aura.shutterfloors.fahrten.preview';
+const KEY_BSP = 'aura.shutterfloors.fahrten.beispiel';
+
+/** Beispieldaten sind voreingestellt an (Sascha, 20.11.2026: echte Daten reichen zum Beurteilen nicht) */
+function readBeispiel(): boolean {
+    try {
+        return localStorage.getItem(KEY_BSP) !== '0';
+    } catch {
+        return true;
+    }
+}
 
 function read(): FahrtenDraft {
     try {
@@ -28,13 +38,20 @@ function read(): FahrtenDraft {
 export const useFahrtenDraftStore = /* @__PURE__ */ create<{
     draft: FahrtenDraft;
     setDraft: (d: FahrtenDraft) => void;
-    /** Erfundenen Fehler und Abbruch einblenden (die echten Daten haben gerade keine) */
+    /** Beispieldaten (7 Tage, mit Einzelfahrten, Fehlern, Abbruch) statt der echten Daten zeigen */
     beispiel: boolean;
     setBeispiel: (v: boolean) => void;
 }>((set) => ({
     draft: read(),
-    beispiel: false,
-    setBeispiel: (beispiel) => set({ beispiel }),
+    beispiel: readBeispiel(),
+    setBeispiel: (beispiel) => {
+        set({ beispiel });
+        try {
+            localStorage.setItem(KEY_BSP, beispiel ? '1' : '0');
+        } catch {
+            /* privater Modus */
+        }
+    },
     setDraft: (draft) => {
         set({ draft });
         try {

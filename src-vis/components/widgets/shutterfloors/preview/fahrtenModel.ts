@@ -17,7 +17,16 @@ import { useFahrtenDraftStore } from './fahrtenDraft';
 export const LIVE_ROOT = '0_userdata.0.Rollladen';
 
 export type ZielStatus = 'gefahren' | 'stand' | 'fehler' | 'abgebrochen' | 'trocken' | 'unbekannt';
-export type LaufArt = 'plan' | 'befehl' | 'abbruch' | 'unbekannt';
+/** plan = Zeitplan, befehl = Szene aus der App, einzel = ein Rollladen aus der App, aussen = Schalter/Fernbedienung */
+export type LaufArt = 'plan' | 'befehl' | 'einzel' | 'aussen' | 'abbruch' | 'unbekannt';
+const QUELLE_KURZ: Record<LaufArt, string> = {
+    plan: 'Zeitplan',
+    befehl: 'App',
+    einzel: 'App',
+    aussen: 'Schalter',
+    abbruch: 'Abbruch',
+    unbekannt: '',
+};
 
 export interface LaufZiel {
     key: string;
@@ -70,7 +79,7 @@ interface RawEintrag {
 
 function zielStatus(e: string | undefined): ZielStatus {
     if (!e) return 'unbekannt';
-    if (e.startsWith('gesendet')) return 'gefahren';
+    if (e.startsWith('gesendet') || e.startsWith('gefahren')) return 'gefahren';
     if (e.startsWith('bereits')) return 'stand';
     if (e.startsWith('fehlgeschlagen')) return 'fehler';
     if (e.startsWith('abgebrochen')) return 'abgebrochen';
@@ -80,28 +89,141 @@ function zielStatus(e: string | undefined): ZielStatus {
 
 const RANG: Record<ZielStatus, number> = { stand: 0, gefahren: 1, trocken: 1, unbekannt: 2, abgebrochen: 3, fehler: 4 };
 
-/** Erfundener Fehler (jüngster Zeitplan-Lauf, erster gefahrener Rollladen) und ein Abbruch – klar markiert */
-function mitBeispiel(list: RawEintrag[]): RawEintrag[] {
-    const out = list.map((e) => ({
-        ...e,
-        ziele: e.ziele?.map((z) => ({ ...z, position: z.position ? { ...z.position } : z.position })),
-    }));
-    const plan = out.find(
-        (e) => /^Plan /.test(e.auslöser ?? '') && e.ziele?.some((z) => z.position?.ergebnis?.startsWith('gesendet')),
-    );
-    const z = plan?.ziele?.find((x) => x.position?.ergebnis?.startsWith('gesendet'));
-    if (z?.position) z.position.ergebnis = 'fehlgeschlagen nach 3 Versuchen: BEISPIEL, erfunden';
-    if (out.length > 1) {
-        const t = new Date(new Date(out[1].zeit ?? 0).getTime() + 20_000).toISOString();
-        const sc = /Szene "([^"]+)"/.exec(out[1].auslöser ?? '')?.[1] ?? 'x';
-        out.splice(1, 0, {
-            zeit: t,
-            auslöser: `Abbruch → Szene "${sc}"`,
-            ziele: [],
-            hinweis: 'BEISPIEL: 1 Lauf gestoppt',
+/**
+ * Beispieldaten (nur Dev-Vorschau, ersetzen die echten Daten komplett): sieben Tage mit Zeitplan,
+ * Szenen aus der App, Einzelfahrten aus der App und von außen (Schalter/Fernbedienung), dazu Fehler und ein
+ * Abbruch. Gebaut aus den echten Szenen und Rollläden, Zeiten relativ zu jetzt. Einzelfahrten nutzen die
+ * Auslöser-Form, die das Skript dafür künftig schreiben könnte („Einzeln App → …", „Von außen → …").
+ */
+type Dev = { key: string; slat: boolean };
+type Ziel = { key: string; closed: number; slat?: number };
+type BeispielEintrag = RawEintrag & { _quelle?: string };
+const FEHLT = 'fehlgeschlagen nach 3 Versuchen: keine Antwort von tahoma.1';
+
+function beispielRoh(now: Date, devs: Dev[], scenes: RawSceneFull[]): BeispielEintrag[] {
+    const out: BeispielEintrag[] = [];
+    const find = (re: RegExp, i: number) => scenes.find((x) => re.test(x.name)) ?? scenes[i];
+    const zu = find(/schlie/i, 0);
+    const auf = find(/öffn/i, 1);
+    const morgen = scenes.find((x) => x !== zu && x !== auf) ?? auf;
+    const all = (closed: number): Ziel[] =>
+        devs.map((d) => ({ key: d.key, closed, slat: d.slat ? (closed ? 90 : 0) : undefined }));
+    const tz = (s?: RawSceneFull): Ziel[] => s?.targets ?? all(0);
+    const has = (k: string) => devs.some((d) => d.key === k);
+    const pick = (k: string) => (has(k) ? k : (devs[0]?.key ?? 'x'));
+
+    const at = (dBack: number, h: number, m: number) => {
+        const t = new Date(now.getFullYear(), now.getMonth(), now.getDate() - dBack, h, m, 20);
+        return t <= now ? t.toISOString() : null;
+    };
+    const lauf = (
+        zeit: string | null,
+        auslöser: string,
+        quelle: string | undefined,
+        targets: Ziel[],
+        ist: (k: string) => number,
+        fehl: (k: string) => 'pos' | 'lam' | 'abbr' | null = () => null,
+        abgebrochen = false,
+    ) => {
+        if (!zeit) return;
+        out.push({
+            zeit,
+            auslöser,
+            _quelle: quelle,
+            abgebrochen: abgebrochen || undefined,
+            ziele: targets.map((t) => {
+                const i = ist(t.key);
+                const f = fehl(t.key);
+                const posErg =
+                    f === 'pos'
+                        ? FEHLT
+                        : f === 'abbr'
+                          ? 'abgebrochen'
+                          : Math.abs(i - t.closed) <= 3
+                            ? 'bereits am Ziel'
+                            : 'gesendet (Versuch 1)';
+                const d = devs.find((x) => x.key === t.key);
+                return {
+                    key: t.key,
+                    position: { aktion: 'position', ziel: t.closed, ist: i, ergebnis: posErg },
+                    lamelle:
+                        d?.slat && t.slat !== undefined
+                            ? {
+                                  aktion: 'lamelle',
+                                  ziel: t.slat,
+                                  ist: t.closed ? 0 : 90,
+                                  ergebnis: f === 'lam' ? FEHLT : f === 'abbr' ? 'abgebrochen' : 'gesendet (Versuch 1)',
+                              }
+                            : null,
+                };
+            }),
         });
+    };
+    const einzel = (zeit: string | null, key: string, von: number, nach: number, app: boolean, fehler = false) => {
+        if (!zeit) return;
+        const ergebnis = fehler ? FEHLT : app ? 'gesendet (Versuch 1)' : 'gefahren (von außen erkannt)';
+        out.push({
+            zeit,
+            auslöser: `${app ? 'Einzeln App' : 'Von außen'} → Gerät "${key}"`,
+            ziele: [{ key, position: { aktion: 'position', ziel: nach, ist: von, ergebnis }, lamelle: null }],
+        });
+    };
+
+    for (let d = 0; d < 7; d++) {
+        const tag = new Date(now.getFullYear(), now.getMonth(), now.getDate() - d);
+        const we = tag.getDay() === 0 || tag.getDay() === 6;
+        // Morgens: Zeitplan öffnet (heute Fehler am Wohnzimmer, vor 5 Tagen Lamellen-Fehler)
+        lauf(
+            we ? at(d, 8, 30) : at(d, 6, 10),
+            `Plan e-bsp-morgen → Szene "${morgen?.id}"`,
+            we ? 'Zeitplan 08:30' : 'Zeitplan 06:10',
+            tz(morgen),
+            () => 100,
+            (k) =>
+                d === 0 && k === pick('Wohnz_gross')
+                    ? 'pos'
+                    : d === 5 && k === pick('Raffstore_(Garten)')
+                      ? 'lam'
+                      : null,
+        );
+        // Einzelfahrten aus der App und von außen
+        if (d % 2 === 0) einzel(at(d, 13, 15), pick('Küchenfenster'), 0, 50, true);
+        if (d % 3 === 1) einzel(at(d, 21, 30), pick('Bad'), 100, 0, false);
+        if (d === 0) einzel(at(d, 7, 45), pick('Wohnz_gross'), 100, 0, false);
+        if (d === 1) einzel(at(d, 10, 2), pick('Eltern_links'), 100, 30, true);
+        if (d === 3) einzel(at(d, 19, 5), pick('Kinderzimmer'), 0, 100, true, true);
+        // Mittags einmal „Alles öffnen" aus der App
+        if (d === 2)
+            lauf(at(d, 12, 0), `Sofort-Befehl → Szene "${auf?.id}"`, undefined, tz(auf), (k) =>
+                k === pick('Bad') ? 0 : 100,
+            );
+        // Abends: Zeitplan schließt zum Sonnenuntergang; vor 4 Tagen abgebrochen
+        const sm = 40 + d;
+        if (d === 4) {
+            const t = at(d, 16, sm);
+            lauf(
+                t,
+                `Plan e-bsp-abend → Szene "${zu?.id}"`,
+                'Zeitplan, Sonnenuntergang',
+                tz(zu),
+                () => 0,
+                (k) => (tz(zu).findIndex((x) => x.key === k) > 4 ? 'abbr' : null),
+                true,
+            );
+            if (t)
+                out.push({
+                    zeit: new Date(new Date(t).getTime() + 15_000).toISOString(),
+                    auslöser: `Abbruch → Szene "${zu?.id}"`,
+                    ziele: [],
+                    hinweis: '1 Lauf gestoppt',
+                });
+        } else {
+            lauf(at(d, 16, sm), `Plan e-bsp-abend → Szene "${zu?.id}"`, 'Zeitplan, Sonnenuntergang', tz(zu), (k) =>
+                k === pick('Küchenfenster') && d % 2 === 0 ? 50 : 0,
+            );
+        }
     }
-    return out;
+    return out.sort((a, b) => (b.zeit ?? '').localeCompare(a.zeit ?? ''));
 }
 
 function parse(raw: unknown): RawEintrag[] {
@@ -127,6 +249,9 @@ function parseList<T>(raw: unknown): T[] {
 interface RawScene {
     id: string;
     name: string;
+}
+interface RawSceneFull extends RawScene {
+    targets?: { key: string; closed: number; slat?: number }[];
 }
 interface RawEntry {
     id: string;
@@ -163,13 +288,19 @@ export function useFahrtenLog(floors: ShutterFloorDef[]): { laeufe: Lauf[]; gela
                 f.devices.map((d) => [d.key, { label: d.label, floor: f.name, kind: d.kind }] as const),
             ),
         );
-        const scenes = parseList<RawScene>(szenen.value);
+        const scenes = parseList<RawSceneFull>(szenen.value);
         const entries = parseList<RawEntry>(plan.value);
         const sceneName = (id: string) => scenes.find((s) => s.id === id)?.name ?? null;
         const devLabel = (k: string) => devs.get(k)?.label ?? null;
 
-        const raw = parse(status.value);
-        return (beispiel ? mitBeispiel(raw) : raw).map((e, i): Lauf => {
+        const raw: BeispielEintrag[] = beispiel
+            ? beispielRoh(
+                  new Date(),
+                  floors.flatMap((f) => f.devices.map((d) => ({ key: d.key, slat: !!d.slatDp }))),
+                  scenes,
+              )
+            : parse(status.value);
+        return raw.map((e, i): Lauf => {
             const a = e.auslöser ?? '';
             let art: LaufArt = 'unbekannt';
             let titel = a;
@@ -179,11 +310,19 @@ export function useFahrtenLog(floors: ShutterFloorDef[]): { laeufe: Lauf[]; gela
                 art = 'plan';
                 const entry = entries.find((x) => x.id === m![1]);
                 titel = namen(m[2], sceneName, devLabel);
-                quelle = entry ? triggerText(entry.trigger) : 'Zeitplan (Zeitpunkt gelöscht)';
+                quelle = e._quelle ?? (entry ? triggerText(entry.trigger) : 'Zeitplan (Zeitpunkt gelöscht)');
             } else if ((m = a.match(/^Sofort-Befehl → (.*)$/))) {
                 art = 'befehl';
                 titel = namen(m[1], sceneName, devLabel);
                 quelle = 'Aus der App';
+            } else if ((m = a.match(/^Einzeln App → (.*)$/))) {
+                art = 'einzel';
+                titel = namen(m[1], sceneName, devLabel);
+                quelle = 'Einzeln aus der App';
+            } else if ((m = a.match(/^Von außen → (.*)$/))) {
+                art = 'aussen';
+                titel = namen(m[1], sceneName, devLabel);
+                quelle = 'Schalter oder Fernbedienung';
             } else if ((m = a.match(/^Abbruch → (.*)$/))) {
                 art = 'abbruch';
                 titel = namen(m[1], sceneName, devLabel);
@@ -234,7 +373,7 @@ export function useFahrtenLog(floors: ShutterFloorDef[]): { laeufe: Lauf[]; gela
                 art,
                 titel,
                 quelle,
-                quelleKurz: art === 'plan' ? 'Zeitplan' : art === 'befehl' ? 'App' : art === 'abbruch' ? 'Abbruch' : '',
+                quelleKurz: QUELLE_KURZ[art],
                 ziele,
                 n,
                 abgebrochen: abgebr,
@@ -286,6 +425,10 @@ export function nachTag(laeufe: Lauf[]): { tag: string; laeufe: Lauf[] }[] {
 /** Kurzfassung für Unterzeilen: „2 von 15 gefahren", „1 Fehler · 2 von 15 gefahren" */
 export function ergebnisKurz(l: Lauf): string {
     if (l.art === 'abbruch') return l.hinweis ?? 'Abgebrochen';
+    if ((l.art === 'einzel' || l.art === 'aussen') && l.ziele.length === 1) {
+        const z = l.ziele[0];
+        return z.status === 'fehler' ? 'nicht angekommen' : `${posText(z.ist)} → ${posText(z.ziel)}`;
+    }
     if (!l.ziele.length) return l.hinweis ?? 'Keine Rollläden';
     const bewegt = l.n.gefahren + l.n.trocken;
     const p: string[] = [];
@@ -308,8 +451,12 @@ export function ergebnisText(l: Lauf): string {
     return p.join(', ');
 }
 
+export function posText(v: number | null): string {
+    return v === null ? '–' : v === 0 ? 'offen' : v === 100 ? 'zu' : `${v} % zu`;
+}
+
 export function zielText(z: LaufZiel): string {
-    const pos = (v: number | null) => (v === null ? '–' : v === 0 ? 'offen' : v === 100 ? 'zu' : `${v} % zu`);
+    const pos = posText;
     const lam = z.lamelle ? ` · Lamelle ${z.lamelle.ziel ?? '–'}°` : '';
     switch (z.status) {
         case 'stand':

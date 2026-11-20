@@ -34,10 +34,10 @@ export default function FahrtenDraftSwitch() {
                     className="wx-devswitch-draft"
                     data-sel={beispiel || undefined}
                     aria-pressed={beispiel}
-                    title="Beispielfehler einblenden (erfunden, nur zum Ansehen)"
+                    title="Beispieldaten: 7 erfundene Tage mit Einzelfahrten, Fehlern und Abbruch statt der echten Fahrten"
                     onClick={() => setBeispiel(!beispiel)}
                 >
-                    Fehler
+                    Beispiel
                 </button>
             </span>
         </div>,

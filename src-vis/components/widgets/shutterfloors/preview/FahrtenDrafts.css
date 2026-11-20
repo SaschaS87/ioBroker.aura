@@ -93,3 +93,7 @@ body[data-fl-variant] .lf-sheet-sum {
     font-size: var(--fl-font-meta);
     color: var(--text-secondary);
 }
+
+body[data-fl-variant] .lf-ico.is-hand {
+    background: color-mix(in srgb, var(--text-secondary) 80%, transparent);
+}
