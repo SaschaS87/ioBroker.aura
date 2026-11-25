@@ -885,8 +885,12 @@ async function fahreEinzelgeraet(ziel, lauf) {
     const leise = ziel.quiet && !!geraet.slowPosDp;
     const posZielDp = leise ? geraet.slowPosDp : geraet.posDp;
 
-    const istPos = ackWert(geraet.posDp);
-    const posAmZiel = istPos !== null && Math.abs(Math.round(istPos) - Math.round(ziel.closed)) <= 3;
+    // Fahrentscheidung STRENG nur mit dem aktuellen ack:true-Wert (wie vor Feature 32). Der Merker letzterAck dient
+    // ausschliesslich dem Protokoll (ist) und fliesst nie in posAmZiel/slatAmZiel ein.
+    const posState = getState(geraet.posDp);
+    const istPosStreng = posState && posState.ack ? posState.val : null;
+    const posAmZiel = istPosStreng !== null && Math.abs(Math.round(istPosStreng) - Math.round(ziel.closed)) <= 3;
+    const istPos = istPosStreng !== null ? istPosStreng : ackWert(geraet.posDp);
 
     let posErgebnis;
     let posGesendet = false;
@@ -922,8 +926,10 @@ async function fahreEinzelgeraet(ziel, lauf) {
 
     let lamelleErgebnis = null;
     if (geraet.slatDp && typeof ziel.slat === 'number') {
-        const istSlat = ackWert(geraet.slatDp);
-        const slatAmZiel = istSlat !== null && Math.abs(Math.round(istSlat) - Math.round(ziel.slat)) <= 3;
+        const slatState = getState(geraet.slatDp);
+        const istSlatStreng = slatState && slatState.ack ? slatState.val : null;
+        const slatAmZiel = istSlatStreng !== null && Math.abs(Math.round(istSlatStreng) - Math.round(ziel.slat)) <= 3;
+        const istSlat = istSlatStreng !== null ? istSlatStreng : ackWert(geraet.slatDp);
         if (abgebrochen(lauf)) {
             // Abbruch vor dem Lamellenbefehl: nichts mehr senden
             lamelleErgebnis = { aktion: 'lamelle', ziel: ziel.slat, ist: istSlat, ergebnis: 'abgebrochen' };

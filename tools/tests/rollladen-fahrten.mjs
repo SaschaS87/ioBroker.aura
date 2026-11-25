@@ -374,6 +374,7 @@ const SZENE_EINS = JSON.stringify({ sceneId: 's-eins' });
     const f = sc.fahrten();
     check('S1) Live-Szenenlauf: genau 1 Eintrag, quelle "befehl", kein Aussen-/App-Eintrag', f.length === 1 && f[0].quelle === 'befehl', JSON.stringify(f.map((e) => [e.quelle, e.auslöser])));
     check('S1) alle Sitzungen geschlossen', sc.sitzungen() === 0);
+    check('S1) Fahrverhalten wie vor Feature 32: genau je ein Befehl auf Wohnz-Position, Raffstore-Position und Raffstore-Lamelle', sc.tahomaWrites().map((w) => w.id).sort().join('|') === [WOHNZ, RAFF, RAFF_SLAT].sort().join('|'), JSON.stringify(sc.tahomaWrites().map((w) => w.id)));
 }
 
 // ── S2 Skriptlauf laenger als BEOBACHTUNG_MAX_MS: Sitzung bleibt bis zum Ende des Laufs ──
@@ -435,7 +436,7 @@ const SZENE_EINS = JSON.stringify({ sceneId: 's-eins' });
     check('F3) Ankleide: eine Fahrt 100 -> 0 statt zwei Teilfahrten', f.length === 1 && f[0].ziele[0].position.ist === 100 && f[0].ziele[0].position.ziel === 0, JSON.stringify(f.map((e) => [e.ziele[0].position.ist, e.ziele[0].position.ziel])));
 }
 
-// ── F4 unquittierter Befehl auf der Position: ist bleibt der letzte bestaetigte Wert, nie null ──
+// ── F4 unquittierter Befehl auf der Position: gesendet wird trotzdem, protokolliert wird der letzte bestaetigte Wert ──
 {
     const sc = await start({ trockenlauf: false, raffPos: 100 });
     sc.setRaw(RAFF, 100, false); // Befehl liegt unquittiert an, die Box meldet nichts (schon am Ziel)
@@ -443,7 +444,8 @@ const SZENE_EINS = JSON.stringify({ sceneId: 's-eins' });
     await until(() => sc.fahrten().length >= 1, 8000, 'F4-Eintrag');
     await sc.idle();
     const r = sc.fahrten().find((e) => e.quelle === 'befehl').ziele.find((z) => z.key === 'Raffstore_(Garten)');
-    check('F4) Raffstore am Ziel mit unquittiertem Wert: ist = 100 statt null, "bereits am Ziel"', r.position.ist === 100 && r.position.ergebnis === 'bereits am Ziel', JSON.stringify(r.position));
+    check('F4) unquittierter Wert 100, Ziel 100: es wird trotzdem gesendet (Schreibvorgang auf RAFF)', sc.writes.some((w) => w.id === RAFF), JSON.stringify(sc.tahomaWrites().map((w) => w.id)));
+    check('F4) Ergebnis nicht "bereits am Ziel", ist = 100 aus dem Merker (nicht null)', r.position.ist === 100 && r.position.ergebnis !== 'bereits am Ziel', JSON.stringify(r.position));
     check('F4) Lamelle: ist ist bekannt (0)', r.lamelle && r.lamelle.ist === 0, JSON.stringify(r.lamelle));
 }
 
