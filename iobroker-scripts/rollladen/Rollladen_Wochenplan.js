@@ -618,6 +618,7 @@ function loescheQuellenFehler(quelle) {
 // ── Laden der drei Datenpunkte (behaelt bei hartem Fehler die alte Fassung) ─
 
 function rohwertVon(id) {
+    if (!existsState(id)) return '';
     const s = getState(id);
     return s && typeof s.val === 'string' ? s.val : '';
 }
@@ -884,8 +885,7 @@ async function fahreEinzelgeraet(ziel, lauf) {
     const leise = ziel.quiet && !!geraet.slowPosDp;
     const posZielDp = leise ? geraet.slowPosDp : geraet.posDp;
 
-    const posState = getState(geraet.posDp);
-    const istPos = posState && posState.ack ? posState.val : null;
+    const istPos = ackWert(geraet.posDp);
     const posAmZiel = istPos !== null && Math.abs(Math.round(istPos) - Math.round(ziel.closed)) <= 3;
 
     let posErgebnis;
@@ -922,8 +922,7 @@ async function fahreEinzelgeraet(ziel, lauf) {
 
     let lamelleErgebnis = null;
     if (geraet.slatDp && typeof ziel.slat === 'number') {
-        const slatState = getState(geraet.slatDp);
-        const istSlat = slatState && slatState.ack ? slatState.val : null;
+        const istSlat = ackWert(geraet.slatDp);
         const slatAmZiel = istSlat !== null && Math.abs(Math.round(istSlat) - Math.round(ziel.slat)) <= 3;
         if (abgebrochen(lauf)) {
             // Abbruch vor dem Lamellenbefehl: nichts mehr senden
@@ -1008,6 +1007,8 @@ const APP_REAKTION_MS = 20000;
 const ANLAUF_SPERRE_MS = 60000;
 // Harte Obergrenze fuer eine Skript-Sitzung (gegen haengende Sitzungen); ein Raffstore-Lauf dauert ~200 s
 const SKRIPT_MAX_MS = 600000;
+// Geraete ohne MovingState melden die Position nur etwa alle 20 s: laengere Ruhezeit, sonst wird eine Fahrt zerteilt
+const BEOBACHTUNG_RUHE_OHNE_MOVING_MS = 45000;
 let anlaufZeit = 0;
 
 // DP-ID -> { key, art }. Befehle der App: up/down/stop/pos/slow/slat; Beobachtung: pos/moving/slat.
@@ -1035,13 +1036,26 @@ let beobachtungLaeuft = false;
 
 // Letzter bestaetigter (ack:true) Zahlenwert. Liegt auf dem DP gerade ein unbestaetigter Befehl (obj.id === dp),
 // gilt der vorherige bestaetigte Wert aus obj.oldState.
+// Liegt kein bestaetigter Wert an (z. B. ein unquittierter Befehl, weil der Rollladen schon am Ziel war und die Box
+// nichts zurueckmeldet), gilt der zuletzt bestaetigte Wert aus dem Merker letzterAck.
+const letzterAck = new Map();
+
+function ackMerken(dp, wert) {
+    if (typeof wert === 'number') letzterAck.set(dp, wert);
+}
+
 function ackWert(dp, obj) {
     if (obj && obj.id === dp) {
         const o = obj.oldState;
-        return o && o.ack === true && typeof o.val === 'number' ? o.val : null;
+        if (o && o.ack === true && typeof o.val === 'number') return o.val;
+        return letzterAck.has(dp) ? letzterAck.get(dp) : null;
     }
     const s = getState(dp);
-    return s && s.ack === true && typeof s.val === 'number' ? s.val : null;
+    if (s && s.ack === true && typeof s.val === 'number') {
+        letzterAck.set(dp, s.val);
+        return s.val;
+    }
+    return letzterAck.has(dp) ? letzterAck.get(dp) : null;
 }
 
 function sitzungNeu(key, art, obj) {
@@ -1133,14 +1147,18 @@ function sitzungFertig(s, jetzt) {
     if (moving && moving.val === true) return false;
     const pos = getState(g.posDp);
     const letzte = Math.max(s.letzteAenderung, moving ? moving.lc || 0 : 0, pos ? pos.lc || 0 : 0);
-    return jetzt - letzte >= BEOBACHTUNG_RUHE_MS;
+    const ruhe = moving ? BEOBACHTUNG_RUHE_MS : BEOBACHTUNG_RUHE_OHNE_MOVING_MS;
+    return jetzt - letzte >= ruhe;
 }
 
 // Ergebnis fuer Position oder Lamelle; null = nichts zu melden.
 function beobachtungErgebnis(s, start, ende, befohlen) {
     const app = s.art === 'app';
     const netto = start !== null && ende !== null ? Math.abs(ende - start) : 0;
-    if (netto >= 3) return app ? (s.stopp ? 'angehalten (App)' : 'gefahren (App)') : 'gefahren (von außen erkannt)';
+    if (netto >= 3) {
+        if (s.stopp) return 'angehalten (App)';
+        return app ? 'gefahren (App)' : 'gefahren (von außen erkannt)';
+    }
     if (!app || befohlen === null) return null;
     if (start !== null && Math.abs(befohlen - start) <= 3) return 'bereits am Ziel';
     if (!s.bewegt && !s.stopp) return 'fehlgeschlagen: keine Bewegung erkannt';
@@ -1155,10 +1173,12 @@ function sitzungAbschliessen(s) {
     const lErg = g.slatDp ? beobachtungErgebnis(s, s.startSlat, endSlat, s.befohlenSlat) : null;
     if (!pErg && !lErg) return;
     const fehl = (e) => typeof e === 'string' && /^fehlgeschlagen/.test(e);
+    // Hat sich nur die Lamelle bewegt, steht die Position still: ist = ziel = bekannter Wert
+    const bekannt = endPos !== null ? endPos : s.startPos;
     const position = {
         aktion: 'position',
-        ziel: fehl(pErg) ? s.befohlen : endPos,
-        ist: s.startPos,
+        ziel: fehl(pErg) ? s.befohlen : pErg ? endPos : bekannt,
+        ist: pErg ? s.startPos : bekannt,
         ergebnis: pErg || 'bereits am Ziel',
     };
     if (s.befohlen !== null) position.befohlen = s.befohlen;
@@ -1184,6 +1204,12 @@ function appBefehl(obj) {
     if (!info) return;
     let s = sitzungen.get(info.key);
     if (s && s.art === 'skript') return;
+    if (s && s.art === 'aussen' && info.art === 'stop') {
+        // Stopp in der App mitten in einer Fahrt von aussen: die Fahrt bleibt eine Fahrt, nur "angehalten"
+        s.stopp = true;
+        s.letzteAenderung = Date.now();
+        return;
+    }
     if (s && s.art === 'aussen') {
         sitzungen.delete(info.key);
         sitzungAbschliessen(s);
@@ -1206,6 +1232,7 @@ function bewegungEreignis(obj) {
     const info = obj && obj.state ? beobachtDps[obj.id] : null;
     if (!info) return;
     const jetzt = Date.now();
+    if (info.art !== 'moving') ackMerken(obj.id, obj.state.val);
     const s = sitzungen.get(info.key);
     if (s) {
         s.letzteAenderung = jetzt;
@@ -1222,6 +1249,13 @@ function bewegungEreignis(obj) {
         const neu = sitzungNeu(info.key, 'aussen', null);
         neu.startPos = alt.val;
         neu.bewegt = true;
+    } else if (info.art === 'slat') {
+        // Lamelle am Wandschalter ohne Fahrt: keine Position- oder MovingState-Meldung
+        if (!alt || alt.ack !== true || typeof alt.val !== 'number' || typeof obj.state.val !== 'number') return;
+        if (Math.abs(obj.state.val - alt.val) < 1) return;
+        const neu = sitzungNeu(info.key, 'aussen', null);
+        neu.startSlat = alt.val;
+        neu.bewegt = true;
     } else if (info.art === 'moving') {
         if (obj.state.val !== true) return;
         sitzungNeu(info.key, 'aussen', null).bewegt = true;
@@ -1229,6 +1263,9 @@ function bewegungEreignis(obj) {
 }
 
 function beobachtungAnmelden() {
+    for (const id of Object.keys(beobachtDps)) {
+        if (beobachtDps[id].art !== 'moving') ackWert(id);
+    }
     on({ id: Object.keys(befehlsDps), ack: false }, appBefehl);
     const ids = (art) => Object.keys(beobachtDps).filter((id) => beobachtDps[id].art === art);
     for (const art of ['pos', 'moving', 'slat']) {

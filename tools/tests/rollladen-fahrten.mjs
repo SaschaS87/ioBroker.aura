@@ -39,6 +39,10 @@ const WOHNZ_DOWN = 'tahoma.1.devices.Wohnz_gross.commands.down';
 const RAFF = 'tahoma.1.devices.Raffstore_(Garten).states.core:ClosureState';
 const RAFF_MOVING = 'tahoma.1.devices.Raffstore_(Garten).states.core:MovingState';
 const RAFF_SLAT = 'tahoma.1.devices.Raffstore_(Garten).states.core:SlateOrientationState';
+const KLEIN = 'tahoma.1.devices.Wohnz_klein.states.core:ClosureState';
+const KLEIN_MOVING = 'tahoma.1.devices.Wohnz_klein.states.core:MovingState';
+const KLEIN_STOP = 'tahoma.1.devices.Wohnz_klein.commands.stop';
+const ANKLEIDE = 'tahoma.1.devices.Ankleide.states.core:ClosureState';
 const APP = 'system.adapter.web.0';
 
 const SCENES = [
@@ -83,14 +87,16 @@ function patched({ trockenlauf, reaktionMs = 400, pauseMs = 150, fahrzeitMs = 30
     sub(/const APP_REAKTION_MS = \d+;/, 'const APP_REAKTION_MS = 500;');
     sub(/const ANLAUF_SPERRE_MS = \d+;/, 'const ANLAUF_SPERRE_MS = 0;');
     sub(/const SKRIPT_MAX_MS = \d+;/, 'const SKRIPT_MAX_MS = 20000;');
+    sub(/const BEOBACHTUNG_RUHE_OHNE_MOVING_MS = \d+;/, 'const BEOBACHTUNG_RUHE_OHNE_MOVING_MS = 800;');
     return s;
 }
 
 async function start(opts = {}) {
-    const o = { trockenlauf: false, fahrMs: 300, fahrten: null, statusLetzte30: null, ...opts };
+    const o = { trockenlauf: false, fahrMs: 300, fahrten: null, statusLetzte30: null, raffPos: 0, zustandFehlt: false, ...opts };
     const states = new Map();
     const writes = [];
     const logs = [];
+    const misses = [];
     const handlers = [];
     const t0 = Date.now();
 
@@ -137,6 +143,10 @@ async function start(opts = {}) {
         put(moving, false, true);
     }
     put(RAFF_SLAT, 0, true);
+    put(RAFF, o.raffPos, true);
+    put(KLEIN, 0, true);
+    put(KLEIN_MOVING, false, true);
+    put(ANKLEIDE, 100, true);
     put(`${ROOT}.Szenen`, JSON.stringify(SCENES), true);
     put(`${ROOT}.Wochenplan`, '[]', true);
     put(`${ROOT}.Einstellungen`, JSON.stringify({ master: false, pausedTodayDate: null, holidayMode: 'sunday' }), true);
@@ -145,7 +155,10 @@ async function start(opts = {}) {
     if (o.statusLetzte30 !== null) put(STATUS, JSON.stringify({ version: 'alt', letzte30: o.statusLetzte30 }), true);
 
     const sandbox = {
-        getState: (id) => states.get(id) ?? null,
+        getState: (id) => {
+            if (!states.has(id)) misses.push(id);
+            return states.get(id) ?? null;
+        },
         setState: (id, val, ack = false) => {
             rec('sync', id, val, ack);
             setzen(id, val, ack, 'system.adapter.javascript.0');
@@ -160,6 +173,7 @@ async function start(opts = {}) {
         setObjectAsync: async () => {},
         extendObjectAsync: async () => {},
         createStateAsync: async (id, val) => {
+            if (o.zustandFehlt && id === FAHRTEN) return; // Objekt da, State noch nicht gesetzt
             put(id, val, true);
         },
         on: (pattern, fn) => handlers.push({ pattern, fn }),
@@ -177,6 +191,9 @@ async function start(opts = {}) {
         states,
         writes,
         logs,
+        misses,
+        /** State ohne Ereignis setzen (z. B. unquittierter Befehl) */
+        setRaw: (id, val, ack) => put(id, val, ack, 'system.adapter.javascript.0'),
         /** Wert von aussen schreiben (ack:false), wie die App es tut */
         extern: (id, val, { from = APP } = {}) => setzen(id, val, false, from),
         /** Meldung des Antriebs (ack:true) mit oldState */
@@ -371,6 +388,70 @@ const SZENE_EINS = JSON.stringify({ sceneId: 's-eins' });
     const f = sc.fahrten();
     check('S2) kein Aussen-Eintrag mitten im langen Lauf', f.length === 1 && f[0].quelle === 'befehl', JSON.stringify(f.map((e) => [e.quelle, e.auslöser])));
     check('S2) Sitzungen am Ende geschlossen', sc.sitzungen() === 0);
+}
+
+// ── F1 App-Stopp mitten in einer Wandschalterfahrt (echte Folge Wohnz_klein 25.11., UTC 07:07:26 bis 07:07:36) ──
+{
+    const sc = await start({ trockenlauf: false });
+    sc.geraet(KLEIN, 6);
+    sc.geraet(KLEIN_MOVING, true);
+    await sleep(60);
+    sc.extern(KLEIN_STOP, true); // App-Stopp (web.0)
+    sc.geraet(KLEIN, 82);
+    sc.geraet(KLEIN, 83);
+    sc.geraet(KLEIN_MOVING, false);
+    await until(() => sc.fahrten().length >= 1, 4000, 'F1-Eintrag');
+    await sleep(900);
+    const f = sc.fahrten();
+    const z = f[0] && f[0].ziele[0];
+    check('F1) Wandschalterfahrt mit App-Stopp: genau 1 Eintrag, quelle aussen', f.length === 1 && f[0].quelle === 'aussen', JSON.stringify(f.map((e) => [e.quelle, e.ziele[0].position.ist, e.ziele[0].position.ziel])));
+    check('F1) 0 -> 83, "angehalten (App)"', z.position.ist === 0 && z.position.ziel === 83 && z.position.ergebnis === 'angehalten (App)', JSON.stringify(z));
+}
+
+// ── F2 Lamelle am Wandschalter ohne Fahrt (echte Folge Raffstore_(Garten) 25.11.: 7, 21, 34, 69) ──
+{
+    const sc = await start({ trockenlauf: false });
+    for (const v of [7, 21, 34, 69]) {
+        sc.geraet(RAFF_SLAT, v);
+        await sleep(25);
+    }
+    await until(() => sc.fahrten().length >= 1, 4000, 'F2-Eintrag');
+    await sleep(500);
+    const f = sc.fahrten();
+    const z = f[0] && f[0].ziele[0];
+    check('F2) nur Lamelle bewegt: genau 1 Eintrag "Von außen"', f.length === 1 && f[0].quelle === 'aussen' && f[0].auslöser === 'Von außen → Gerät "Raffstore_(Garten)"', JSON.stringify(f.map((e) => e.auslöser)));
+    check('F2) Lamelle 0 -> 69, Position unveraendert (nie null)', z.lamelle && z.lamelle.ist === 0 && z.lamelle.ziel === 69 && z.position.ist === 0 && z.position.ziel === 0 && z.position.ergebnis === 'bereits am Ziel', JSON.stringify(z));
+}
+
+// ── F3 Geraet ohne MovingState (Ankleide): Fahrt wird nicht zerteilt (echte Folge 100, 97, 0 im Abstand > Ruhezeit) ──
+{
+    const sc = await start({ trockenlauf: false });
+    sc.geraet(ANKLEIDE, 97);
+    await sleep(500); // laenger als BEOBACHTUNG_RUHE_MS (300), kuerzer als BEOBACHTUNG_RUHE_OHNE_MOVING_MS (800)
+    sc.geraet(ANKLEIDE, 0);
+    await until(() => sc.fahrten().length >= 1, 4000, 'F3-Eintrag');
+    await sleep(1200);
+    const f = sc.fahrten();
+    check('F3) Ankleide: eine Fahrt 100 -> 0 statt zwei Teilfahrten', f.length === 1 && f[0].ziele[0].position.ist === 100 && f[0].ziele[0].position.ziel === 0, JSON.stringify(f.map((e) => [e.ziele[0].position.ist, e.ziele[0].position.ziel])));
+}
+
+// ── F4 unquittierter Befehl auf der Position: ist bleibt der letzte bestaetigte Wert, nie null ──
+{
+    const sc = await start({ trockenlauf: false, raffPos: 100 });
+    sc.setRaw(RAFF, 100, false); // Befehl liegt unquittiert an, die Box meldet nichts (schon am Ziel)
+    sc.extern(BEFEHL, JSON.stringify({ sceneId: 's-test' }), { from: APP });
+    await until(() => sc.fahrten().length >= 1, 8000, 'F4-Eintrag');
+    await sc.idle();
+    const r = sc.fahrten().find((e) => e.quelle === 'befehl').ziele.find((z) => z.key === 'Raffstore_(Garten)');
+    check('F4) Raffstore am Ziel mit unquittiertem Wert: ist = 100 statt null, "bereits am Ziel"', r.position.ist === 100 && r.position.ergebnis === 'bereits am Ziel', JSON.stringify(r.position));
+    check('F4) Lamelle: ist ist bekannt (0)', r.lamelle && r.lamelle.ist === 0, JSON.stringify(r.lamelle));
+}
+
+// ── F5 Start ohne Warnung "getState ... not found", wenn der State noch nicht gesetzt ist ──
+{
+    const sc = await start({ trockenlauf: true, zustandFehlt: true });
+    check('F5) beim ersten Start kein getState auf .Fahrten ohne State', !sc.misses.includes(FAHRTEN), JSON.stringify(sc.misses));
+    check('F5) rohwertVon unbekannt = leer', sc.evalIn("rohwertVon('x.gibt.es.nicht')") === '');
 }
 
 // ── T1 Trockenlauf: nie auf tahoma.1.* schreiben ──

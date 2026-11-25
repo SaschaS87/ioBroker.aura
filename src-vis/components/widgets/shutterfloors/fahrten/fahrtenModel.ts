@@ -37,6 +37,8 @@ export interface LaufZiel {
     leise: boolean;
     lamelle: { status: ZielStatus; ziel: number | null; ist: number | null } | null;
     meldung: string;
+    /** In der App angehalten (Stopp mitten in der Fahrt) */
+    angehalten: boolean;
 }
 
 export interface Lauf {
@@ -213,6 +215,7 @@ export function useFahrtenLog(root: string, floors: ShutterFloorDef[]): { laeufe
                                   ist: typeof l.ist === 'number' ? l.ist : null,
                               }
                             : null,
+                        angehalten: /^angehalten/.test(p?.ergebnis ?? ''),
                         meldung: [p?.ergebnis, l?.ergebnis ? `Lamelle ${l.ergebnis}` : null]
                             .filter(Boolean)
                             .join(' · '),
@@ -302,7 +305,10 @@ export function ergebnisKurz(l: Lauf): string {
     if (l.art === 'abbruch') return l.hinweis ?? 'Abgebrochen';
     if ((l.art === 'einzel' || l.art === 'aussen') && l.ziele.length === 1) {
         const z = l.ziele[0];
-        return z.status === 'fehler' ? 'nicht angekommen' : `${posText(z.ist)} → ${posText(z.ziel)}`;
+        if (z.status === 'fehler') return 'nicht angekommen';
+        if (z.status === 'stand' && z.lamelle)
+            return `Lamelle ${z.lamelle.ist === null ? 'auf' : `${z.lamelle.ist}° →`} ${z.lamelle.ziel ?? '–'}°`;
+        return `${posText(z.ist)} → ${posText(z.ziel)}${z.angehalten ? ' · in der App angehalten' : ''}`;
     }
     if (!l.ziele.length) return l.hinweis ?? 'Keine Rollläden';
     const bewegt = l.n.gefahren + l.n.trocken;
@@ -336,10 +342,10 @@ export function zielText(z: LaufZiel): string {
     switch (z.status) {
         case 'stand':
             return z.lamelle?.status === 'gefahren'
-                ? `stand schon ${pos(z.ziel)}, Lamelle auf ${z.lamelle.ziel ?? '–'}°`
+                ? `${z.ziel === null ? 'stand schon' : `stand schon ${pos(z.ziel)}`}, Lamelle ${z.lamelle.ist === null ? 'auf' : `${z.lamelle.ist}° →`} ${z.lamelle.ziel ?? '–'}°`
                 : `stand schon ${pos(z.ziel)}${lam}`;
         case 'gefahren':
-            return `${pos(z.ist)} → ${pos(z.ziel)}${lam}${z.leise ? ' · leise' : ''}`;
+            return `${pos(z.ist)} → ${pos(z.ziel)}${lam}${z.leise ? ' · leise' : ''}${z.angehalten ? ' · in der App angehalten' : ''}`;
         case 'fehler':
             return /keine Bewegung/.test(z.meldung)
                 ? `nicht angekommen · Ziel ${pos(z.ziel)}`
