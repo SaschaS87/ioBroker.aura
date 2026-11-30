@@ -14,6 +14,10 @@ import type { ShutterFloorDef, ShutterFloorDeviceDef } from './types';
 import { RollPlanTile } from './planner/RollPlanTile';
 import { PlannerStack } from './planner/PlannerStack';
 import { PlanTiles, type Tab } from './planner/PlanWindows';
+import type { Route } from './planner/routes';
+import type { FahrtenPage as FahrtenPageFn } from './planner/PlannerStack';
+import { useFahrtenLog } from './fahrten/fahrtenModel';
+import { FahrtenPage, FahrtenStatusRow, LaufPage } from './fahrten/FahrtenPages';
 import './ShutterFloorsWidget.css';
 import './ShutterFloorsFacelift.css';
 
@@ -65,6 +69,12 @@ export const ShutterFloorsWidget: React.FC<WidgetProps> = ({ config }) => {
     // Dev-/Live-Weiche wie der Planer. Vor dem fruehen Return unten, damit die
     // Reihenfolge der Hooks gleich bleibt.
     const fav = useFavorites(`${effectivePlannerRoot}.Favoriten`);
+
+    // „Letzte Fahrten": nur lesen. Die lokale Dev-Vorschau liest bewusst den ECHTEN Ordner (das Dev-Skript unter
+    // Rollladen_Dev läuft im Trockenlauf und hat nur Testeinträge); geschrieben wird hier nie, Schreibvorgänge
+    // des Planers bleiben auf effectivePlannerRoot. Ohne Planer-Stapel gibt es die Zeile nicht, dann nichts lesen.
+    const fahrtenRoot = showPlanner ? (import.meta.env.DEV ? '0_userdata.0.Rollladen' : plannerRoot) : '';
+    const log = useFahrtenLog(fahrtenRoot, floors);
 
     // Sheet-State
     const [sheetDevice, setSheetDevice] = useState<ShutterFloorDeviceDef | null>(null);
@@ -296,7 +306,17 @@ export const ShutterFloorsWidget: React.FC<WidgetProps> = ({ config }) => {
     // samt Begleittext. Ohne Planer-Stapel gibt es keine Unterseite, dann klappen die Zeilen in der Karte auf.
     const hasHealth = showFooter && healthSources.length > 0;
     const hasStatus = hasHealth || signalBoxVisible;
-    const faceliftBody = (head?: React.ReactNode, open?: (t: Tab) => void) => (
+    const fahrtenPage: FahrtenPageFn = (r, push) =>
+        r.v === 'lauf' ? (
+            <LaufPage l={log.laeufe.find((x) => x.id === r.id)} floors={floors} />
+        ) : (
+            <FahrtenPage
+                laeufe={log.laeufe}
+                geladen={log.geladen}
+                onRun={(l) => push({ v: 'lauf', id: l.id, title: l.titel })}
+            />
+        );
+    const faceliftBody = (head?: React.ReactNode, open?: (t: Tab) => void, push?: (r: Route) => void) => (
         <div className={`sf aura-fl-scope${connected ? '' : ' is-offline'}`}>
             <div className="aura-fl-stack sf-block sf-block--floors">{floorList}</div>
             {head && (
@@ -307,13 +327,14 @@ export const ShutterFloorsWidget: React.FC<WidgetProps> = ({ config }) => {
                     {head}
                 </section>
             )}
-            {hasStatus && (
+            {(hasStatus || push) && (
                 <section className="aura-fl-section sf-block sf-block--status">
                     <div className="aura-fl-section-head sf-block-head">
                         <h2 className="aura-fl-section-title sf-block-title">Status</h2>
                     </div>
                     <div className="aura-fl-card sf-group sf-status-card">
-                        {open ? (
+                        {push && <FahrtenStatusRow laeufe={log.laeufe} onOpen={() => push({ v: 'fahrten' })} />}
+                        {hasStatus && open ? (
                             <button
                                 type="button"
                                 className="sf-row sf-row--nav aura-fl-row aura-fl-row--nav sf-status-row"
@@ -336,14 +357,14 @@ export const ShutterFloorsWidget: React.FC<WidgetProps> = ({ config }) => {
                                 </span>
                                 <ChevronRight size={18} className="sf-chev aura-fl-chev" />
                             </button>
-                        ) : (
+                        ) : hasStatus ? (
                             <>
                                 {hasHealth && <DataSourceHealthBox sources={healthSources} appearance="row" />}
                                 {signalBoxVisible && (
                                     <SignalStrengthBox devices={signalDevices} updateDp={updateDp} appearance="row" />
                                 )}
                             </>
-                        )}
+                        ) : null}
                     </div>
                 </section>
             )}
@@ -381,7 +402,8 @@ export const ShutterFloorsWidget: React.FC<WidgetProps> = ({ config }) => {
                             <PlannerStack
                                 m={m}
                                 statusPage={statusPage}
-                                list={(open) => faceliftBody(<PlanTiles m={m} open={open} />, open)}
+                                fahrtenPage={fahrtenPage}
+                                list={(open, push) => faceliftBody(<PlanTiles m={m} open={open} />, open, push)}
                             />
                         )}
                     />

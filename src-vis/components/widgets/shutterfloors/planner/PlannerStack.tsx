@@ -24,9 +24,13 @@ interface PlanPageProps {
     pop: () => void;
     reportDirty: (uid: number, dirty: boolean) => void;
     statusPage?: ReactNode;
+    fahrtenPage?: FahrtenPage;
 }
 
-function PlanPage({ route, parent, m, push, pop, reportDirty, statusPage }: PlanPageProps) {
+/** Inhalt der Seiten „Letzte Fahrten" und eines einzelnen Laufs */
+export type FahrtenPage = (r: Extract<Route, { v: 'fahrten' | 'lauf' }>, push: (r: Route) => void) => ReactNode;
+
+function PlanPage({ route, parent, m, push, pop, reportDirty, statusPage, fahrtenPage }: PlanPageProps) {
     const [edit, setEdit] = useState(false);
     const [slot, setSlot] = useState<HTMLElement | null>(null);
     // Zurueck-Waechter des Editors: false = der Editor fragt nach, die Seite bleibt
@@ -84,6 +88,8 @@ function PlanPage({ route, parent, m, push, pop, reportDirty, statusPage }: Plan
         );
     } else if (route.v === 'status') {
         content = <div className="pw-home aura-fl-status-page">{statusPage}</div>;
+    } else if (route.v === 'fahrten' || route.v === 'lauf') {
+        content = <div className="pw-home aura-fl-scope">{fahrtenPage?.(route, push)}</div>;
     } else if (route.v === 'scene') {
         content = (
             <SceneEditor
@@ -130,9 +136,12 @@ export function PlannerStack({
     m,
     list,
     statusPage,
+    fahrtenPage,
 }: {
     m: PlanModel;
-    list: (open: (t: Tab) => void) => ReactNode;
+    list: (open: (t: Tab) => void, push: (r: Route) => void) => ReactNode;
+    /** Seiten Letzte Fahrten und Lauf */
+    fahrtenPage?: FahrtenPage;
     /** Inhalt der Unterseite „Status" (nur Facelift-Entwürfe, die den Status auf eine Unterseite legen) */
     statusPage?: ReactNode;
 }) {
@@ -160,7 +169,10 @@ export function PlannerStack({
     const pages = [
         {
             key: 'list',
-            node: list((t) => push(t === 'plan' ? { v: 'plan' } : t === 'scenes' ? { v: 'scenes' } : { v: 'status' })),
+            node: list(
+                (t) => push(t === 'plan' ? { v: 'plan' } : t === 'scenes' ? { v: 'scenes' } : { v: 'status' }),
+                push,
+            ),
         },
         ...stack.map((r, i) => ({
             key: `p${r.uid}`,
@@ -173,6 +185,7 @@ export function PlannerStack({
                     pop={pop}
                     reportDirty={reportDirty}
                     statusPage={statusPage}
+                    fahrtenPage={fahrtenPage}
                 />
             ),
         })),
