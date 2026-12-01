@@ -9,20 +9,22 @@
 import { useMemo } from 'react';
 import { useDatapoint } from '../../../../hooks/useDatapoint';
 import type { ShutterFloorDef } from '../types';
+import { buendeln, gruppeText } from './fahrtenBuendeln';
 
 export type ZielStatus = 'gefahren' | 'stand' | 'fehler' | 'abgebrochen' | 'trocken' | 'unbekannt';
-/** plan = Zeitplan, befehl = Szene aus der App, einzel = ein Rollladen aus der App, aussen = Wandschalter (alles ohne Befehl von Skript oder App) */
-export type LaufArt = 'plan' | 'befehl' | 'einzel' | 'aussen' | 'abbruch' | 'unbekannt';
-/** Kurzbeschriftung je Art; „Wandschalter" für Fahrten von außen ist eine Annahme (offene Frage), hier zentral änderbar. */
+/** plan = Zeitplan, befehl = Szene aus der App, einzel = ein Rollladen aus der App, aussen = ohne Befehl von Skript oder App (Wandschalter oder Alexa), szeneAussen = mehrere davon gleichzeitig, gebündelt */
+export type LaufArt = 'plan' | 'befehl' | 'einzel' | 'aussen' | 'szeneAussen' | 'abbruch' | 'unbekannt';
+/** Kurzbeschriftung je Art. Von außen: Wandschalter und Alexa sind in den Daten der Box nicht unterscheidbar. */
 const QUELLE_KURZ: Record<LaufArt, string> = {
     plan: 'Zeitplan',
     befehl: 'App',
     einzel: 'App',
-    aussen: 'Wandschalter',
+    aussen: 'Schalter oder Alexa',
+    szeneAussen: '',
     abbruch: 'Abbruch',
     unbekannt: '',
 };
-const QUELLE_LANG_AUSSEN = 'Am Wandschalter';
+const QUELLE_LANG_AUSSEN = 'Wandschalter oder Alexa';
 
 export interface LaufZiel {
     key: string;
@@ -57,6 +59,8 @@ export interface Lauf {
     hinweis: string | null;
     /** schlechtester Zustand des Laufs, für Symbolfarbe */
     lage: 'ok' | 'warn' | 'fehler';
+    /** Nur bei szeneAussen: ids der gebündelten Einzelfahrten */
+    teile?: string[];
 }
 
 interface RawZiel {
@@ -159,7 +163,7 @@ export function useFahrtenLog(root: string, floors: ShutterFloorDef[]): { laeufe
         const h = new Date();
         const grenze = new Date(h.getFullYear(), h.getMonth(), h.getDate() - 6).getTime();
         const ids = new Set<string>();
-        return roh
+        const einzelne = roh
             .filter((e) => e && typeof e.zeit === 'string' && !isNaN(new Date(e.zeit).getTime()))
             .map((e): Lauf => {
                 const a = e.auslöser ?? '';
@@ -259,6 +263,7 @@ export function useFahrtenLog(root: string, floors: ShutterFloorDef[]): { laeufe
             })
             .filter((l) => tagNr(l.zeit) >= grenze)
             .sort((x, y) => y.zeit.getTime() - x.zeit.getTime());
+        return buendeln(einzelne);
     }, [fahrten.value, status.value, szenen.value, plan.value, floors]);
 
     return { laeufe, geladen: fahrten.state !== null || status.state !== null };
@@ -302,6 +307,7 @@ export function nachTag(laeufe: Lauf[]): { tag: string; laeufe: Lauf[] }[] {
 
 /** Kurzfassung für Unterzeilen: „2 von 15 gefahren", „1 Fehler · 2 von 15 gefahren" */
 export function ergebnisKurz(l: Lauf): string {
+    if (l.art === 'szeneAussen') return gruppeText(l);
     if (l.art === 'abbruch') return l.hinweis ?? 'Abgebrochen';
     if ((l.art === 'einzel' || l.art === 'aussen') && l.ziele.length === 1) {
         const z = l.ziele[0];
@@ -321,6 +327,7 @@ export function ergebnisKurz(l: Lauf): string {
 
 /** Langfassung eines Laufs: „2 gefahren, 13 standen schon" */
 export function ergebnisText(l: Lauf): string {
+    if (l.art === 'szeneAussen') return gruppeText(l);
     if (l.art === 'abbruch') return l.hinweis ?? 'Abgebrochen';
     if (!l.ziele.length) return l.hinweis ?? 'Keine Rollläden';
     const p: string[] = [];

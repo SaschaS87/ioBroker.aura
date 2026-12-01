@@ -308,7 +308,7 @@ export const ShutterFloorsWidget: React.FC<WidgetProps> = ({ config }) => {
     const hasStatus = hasHealth || signalBoxVisible;
     const fahrtenPage: FahrtenPageFn = (r, push) =>
         r.v === 'lauf' ? (
-            <LaufPage l={log.laeufe.find((x) => x.id === r.id)} floors={floors} />
+            <LaufPage l={log.laeufe.find((x) => x.id === r.id || x.teile?.includes(r.id))} floors={floors} />
         ) : (
             <FahrtenPage
                 laeufe={log.laeufe}
