@@ -40,6 +40,7 @@ function LaufIcon({ l }: { l: Lauf }) {
     if (l.art === 'plan') return ico('is-orange', <CalendarClock size={16} />);
     if (l.art === 'befehl') return ico('is-purple', <Layers size={16} />);
     if (l.art === 'einzel') return ico('lf-ico is-log', <Smartphone size={16} />);
+    if (l.art === 'szeneAussen') return ico('lf-ico is-hand', <Layers size={16} />);
     if (l.art === 'aussen') return ico('lf-ico is-hand', <Hand size={16} />);
     return ico('lf-ico is-hand', <History size={16} />);
 }
@@ -72,6 +73,13 @@ function Section({
             {foot && <p className="aura-fl-foot">{foot}</p>}
         </section>
     );
+}
+
+/** Von außen steht das Ergebnis vorn: Die Herkunft ist lang und würde es am Handy abschneiden. */
+function listenText(l: Lauf): string {
+    const p = [l.quelleKurz, ergebnisKurz(l)];
+    if (l.art === 'aussen') p.reverse();
+    return [hhmm(l.zeit), ...p].filter(Boolean).join(' · ');
 }
 
 function LaufRow({ l, sub, onClick, chev = true }: { l: Lauf; sub: string; onClick?: () => void; chev?: boolean }) {
@@ -125,7 +133,7 @@ function nachEtage(l: Lauf, floors: ShutterFloorDef[]): { floor: string; ziele: 
 }
 
 const FOOT_LAUF =
-    '„Gefahren" heißt: Die Box hat den Befehl angenommen, am Wandschalter wurde die Bewegung erkannt. Links steht, wo der Rollladen vorher war.';
+    '„Gefahren" heißt: Die Box hat den Befehl angenommen, bei Fahrten von außen wurde die Bewegung erkannt. Links steht, wo der Rollladen vorher war.';
 
 function LaufDetail({ l, floors }: { l: Lauf; floors: ShutterFloorDef[] }) {
     return (
@@ -209,12 +217,7 @@ export function FahrtenPage({
                     }
                 >
                     {t.laeufe.map((l) => (
-                        <LaufRow
-                            key={l.id}
-                            l={l}
-                            sub={`${hhmm(l.zeit)} · ${l.quelleKurz} · ${ergebnisKurz(l)}`}
-                            onClick={() => onRun(l)}
-                        />
+                        <LaufRow key={l.id} l={l} sub={listenText(l)} onClick={() => onRun(l)} />
                     ))}
                 </Section>
             ))}
